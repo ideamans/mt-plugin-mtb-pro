@@ -99,7 +99,7 @@ sub list {
     $limit  = 50 unless defined $limit  && $limit  =~ /\A\d+\z/;
     $offset = 0  unless defined $offset && $offset =~ /\A\d+\z/;
     $limit = $MAX_LIMIT if $limit > $MAX_LIMIT;
-    my $order = lc( $app->param('sortOrder') || 'descend' ) eq 'ascend' ? 'ascend' : 'descend';
+    my $order = lc( scalar( $app->param('sortOrder') ) || 'descend' ) eq 'ascend' ? 'ascend' : 'descend';
 
     my $total = $model->count( \%terms, {%range} );
     my @logs  = $model->load( \%terms, { %range, sort => 'id', direction => $order, limit => $limit, offset => $offset } );

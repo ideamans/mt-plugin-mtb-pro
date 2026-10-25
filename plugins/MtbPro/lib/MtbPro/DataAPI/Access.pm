@@ -73,7 +73,7 @@ sub update_data_api {
     my ( $app, $endpoint ) = @_;
     require_superuser($app) or return;
     my $site = _site($app) or return;
-    my $enabled = bool( $app->param('enabled') );
+    my $enabled = bool( scalar $app->param('enabled') );
     return $app->error( 'A parameter "enabled" (true or false) is required.', 400 ) unless defined $enabled;
     return $app->error( 'DataAPIDisableSite is fixed in mt-config.cgi and cannot be changed here.', 409 )
         if MT->config->is_readonly('DataAPIDisableSite');

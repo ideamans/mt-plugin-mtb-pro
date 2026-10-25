@@ -1,1 +1,3 @@
 .DS_Store
+# テスト用に取ってくる MT 本体と MTBlockEditor のソース（make test-env）
+/.cache/

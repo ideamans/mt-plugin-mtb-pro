@@ -51,7 +51,7 @@ sub upload_file {
     my $dirs     = safe_relative_dir( $app, scalar $app->param('path') ) or return;
     my $base     = _theme_base( $app, $theme_id )          or return;
 
-    my $overwrite = bool( $app->param('overwrite') );
+    my $overwrite = bool( scalar $app->param('overwrite') );
     $overwrite = 1 unless defined $overwrite;    # 既定で上書き（--dir のやり直しを安全にする）
 
     my $result = write_upload(

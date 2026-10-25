@@ -97,7 +97,7 @@ sub upload_site_file {
     return unless $site;
     my $dirs = safe_relative_dir( $app, scalar $app->param('path') ) or return;
 
-    my $overwrite = bool( $app->param('overwrite') );
+    my $overwrite = bool( scalar $app->param('overwrite') );
     $overwrite = 1 unless defined $overwrite;
 
     my $result = write_upload(

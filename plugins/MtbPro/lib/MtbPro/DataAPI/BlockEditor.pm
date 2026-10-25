@@ -87,6 +87,8 @@ sub create {
     # 管理画面で新しく作るときの既定は「div で包む」。export の形では
     # wrap_root_block を省くと包まない扱いになるので、作成時だけ補う。
     $data->{wrap_root_block} = 1 unless exists $data->{wrap_root_block};
+    # icon を省くと MTBlockEditor の検証（length $self->icon）が未定義の値で警告を出す。
+    $data->{icon} = '' unless defined $data->{icon};
     my $block = _from_json( $model, $data );
     $block->blog_id($blog_id);
     $block->save or return $app->error( 'Saving block failed: ' . $block->errstr, 409 );

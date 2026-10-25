@@ -95,9 +95,33 @@ make deploy HOST=... PLUGIN_DIR=/var/www/mt/plugins MT_HOME=/var/www/mt RESTART=
 `make deploy` は、サーバ上の一時ディレクトリに置いて `config.yaml` と全 `.pm` を確かめてから
 差し替え、再起動します。入ったかは `mtb extensions check mtb-pro` で分かります。
 
+## テスト
+
+MT 本体のテスト基盤（`MT::Test::Env` / `MT::Test::DataAPI`）の上に、`plugins/MtbPro/t/` に置いてあります。
+本体の CI と同じテスト用イメージ（`movabletype/test`）の中で `prove` を流します。
+
+```bash
+make test                                      # 全部（初回は MT 本体と MTBlockEditor を .cache/ に取ってくる）
+make test TESTS=plugins/MtbPro/t/10_author.t   # 1本だけ
+make test MT_REF=mt9.3.0 BE_REF=v1.4.0         # 別の版の MT で
+```
+
+Docker が要ります（Apple Silicon ではエミュレーションで動くので、1回 2〜3 分かかります）。
+
+| テスト | 見ていること |
+| --- | --- |
+| `00_compile.t` | 全モジュールの読み込み、18 本の登録と OpenAPI 定義 |
+| `10_author.t` | 作成者の変更（名前・ID、権限の両側、無効なユーザー、ページ） |
+| `20_theme.t` | テーマのファイル（有効化・権限・上書き・`..`・実行形式）と書き出し設定 |
+| `30_block_editor.t` | カスタムブロックの作成・部分更新・綴り違い・重複・削除 |
+| `40_access.t` | Webサービスパスワードの発行（本人・他人・再発行）とサイトの Data API の許可 |
+| `50_file.t` | アセットの差し替え（ID・寸法・拡張子）とサイトのファイル（許可リスト・削除） |
+| `60_audit.t` | 監査ログ（記録・伏せ字・切り詰め・ファイル・作業の説明・UTC・読む口・保持期間） |
+
 ## 動作確認した環境
 
 - Movable Type 9.0.9（AWS Marketplace の AMI、Perl / Starman、MTBlockEditor 1.3.3）
+- テスト: MT 9.0.9（movabletype/movabletype の `mt9.0.9`）、MTBlockEditor `v1.3.3`、`movabletype/test:fedora43`
 
 ## 実装の注意（MT 本体の罠）
 

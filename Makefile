@@ -15,7 +15,16 @@ STAGE      := /tmp/mtbpro-stage/MtbPro
 ADMIN      ?=
 WWW_USER   ?= www
 
-.PHONY: deploy check need-host
+# テスト。MT 本体のテスト基盤（MT::Test::Env / MT::Test::DataAPI）で、本体の CI と同じ
+# イメージの中で prove を流す。MT 本体と MTBlockEditor のソースは .cache/ に取ってくる
+# （本体の plugins/ に MtbPro と MTBlockEditor を重ねて置く）。
+MT_REF     ?= mt9.0.9
+BE_REF     ?= v1.3.3
+TEST_IMAGE ?= movabletype/test:fedora43
+TESTS      ?= plugins/MtbPro/t
+CACHE      := .cache
+
+.PHONY: deploy check need-host test test-env
 
 need-host:
 	@test -n "$(HOST)" || (echo "HOST=user@host を指定してください" >&2; exit 2)
@@ -27,8 +36,19 @@ check: need-host
 	  for f in $$(find $$D/lib -name "*.pm"); do sudo perl -Ilib -Iextlib -I$$D/lib -c $$f; done'
 
 deploy: need-host
-	tar czf - -C plugins MtbPro | ssh $(HOST) 'set -e; sudo rm -rf $(STAGE); sudo mkdir -p $(STAGE); sudo tar xzf - -C $(STAGE) --strip-components=1'
+	tar czf - -C plugins --exclude MtbPro/t MtbPro | ssh $(HOST) 'set -e; sudo rm -rf $(STAGE); sudo mkdir -p $(STAGE); sudo tar xzf - -C $(STAGE) --strip-components=1'
 	$(MAKE) check HOST=$(HOST) DIR=$(STAGE) MT_HOME=$(MT_HOME)
 	ssh $(HOST) 'set -e; sudo chown -R $(OWNER) $(STAGE); sudo rm -rf $(PLUGIN_DIR)/MtbPro; sudo mv $(STAGE) $(PLUGIN_DIR)/MtbPro; \
 	  if [ -n "$(ADMIN)" ]; then cd $(MT_HOME) && sudo -u $(WWW_USER) perl -Ilib -Iextlib tools/upgrade --name $(ADMIN); fi; \
 	  $(RESTART)'
+
+test-env:
+	@test -d $(CACHE)/movabletype || git clone -q --depth 1 --branch $(MT_REF) https://github.com/movabletype/movabletype.git $(CACHE)/movabletype
+	@test -d $(CACHE)/MTBlockEditor || git clone -q --depth 1 --branch $(BE_REF) https://github.com/movabletype/mt-plugin-MTBlockEditor.git $(CACHE)/MTBlockEditor
+
+test: test-env
+	docker run --rm --platform linux/amd64 \
+	  -v $(CURDIR)/$(CACHE)/movabletype:/mt \
+	  -v $(CURDIR)/plugins/MtbPro:/mt/plugins/MtbPro \
+	  -v $(CURDIR)/$(CACHE)/MTBlockEditor/plugins/MTBlockEditor:/mt/plugins/MTBlockEditor \
+	  -w /mt $(TEST_IMAGE) bash -c "prove -lr -PMySQLPool=MT::Test::Env -It/lib $(TESTS)"

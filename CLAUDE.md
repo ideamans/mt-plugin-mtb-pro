@@ -54,9 +54,28 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 - **`my ($a, $b) = f() or return` と書かない。** リストの代入は要素数が値なので止まらない
 - README「実装の注意」の MT 本体の罠（`clear_cache`・`new_from_json`・`param('file')`）を踏まない
 
+## テスト
+
+**MT 本体のテスト基盤に乗せる**（`plugins/MtbPro/t/*.t`、`MT::Test::Env` と `MT::Test::DataAPI` の
+`test_data_api`）。本体の CI と同じイメージで `make test`。機能を足したら、成功だけでなく
+**断る側**（権限・有効化・不正な値）のケースも書く。CI（`.github/workflows/test.yml`）も同じ `make test`。
+
+テストを書くときの罠（実際に踏んだ）:
+
+- **パスの `:site_id` は `site => $blog`（オブジェクト）で渡す。** `test_data_api` は `:<名前>_id` を
+  `$data->{<名前>}->id` で埋める。数値の `site_id => 1` は空になる（`/v7/sites//…`）
+- **`is_superuser` は全ユーザーに効く**（`MT::Author::is_superuser` をまるごと差し替える）。
+  新しい作成者の権限を見るケースは、呼ぶ人を一般ユーザーにして書く
+- **応答の `author` に `id` は無い**（システム管理者でない人が呼ぶと表示名だけ）。DB を読んで確かめる
+- **警告が1つでも出ると失敗する**（Test::FailWarnings）。`$app->param` のリスト評価もここで見つかった
+- **`MT->model('log')->load(undef)` は system の種類しか返さない。** `{ class => '*' }` で引く
+- **Webサービスパスワードはハッシュで保存される。** 確かめるのは `is_valid_api_password`
+- 初期データ（db_data）のユーザー1は Melody。名前に頼らず `load(1)->name` で比べる
+
 ## 確認
 
 ```bash
+make test
 make deploy HOST=ec2-user@<host>            # schema_version を上げたら ADMIN=<管理者> も
 export MTB_EXTENSIONS_PATH=../mtb-plugin-pro
 mtb extensions check mtb-pro
