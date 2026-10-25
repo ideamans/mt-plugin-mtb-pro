@@ -1,0 +1,121 @@
+# MtbPro（mt-plugin-mtb-pro）
+
+Movable Type の Data API に、**管理画面でしかできなかった操作**のエンドポイントと、
+**Data API の監査ログ**を足すプラグインです（商用パッケージ）。
+CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideamans/mtb-plugin-pro) で使います。
+
+| 機能 | エンドポイント | 許す人 |
+| --- | --- | --- |
+| 記事の作成者を変える | `PUT /sites/:site_id/entries/:entry_id/author` | edit_all_posts（新しい作成者に create_post） |
+| ウェブページの作成者を変える | `PUT /sites/:site_id/pages/:page_id/author` | edit_all_pages（新しい作成者に create_new_page） |
+| テーマにファイルを置く | `POST /themes/:theme_id/files/upload` | システム管理者＋`MtbProAllowFileUpload` |
+| テーマ書き出しの設定 | `GET` / `PUT /sites/:site_id/themeExportSettings` | テーマの書き出し |
+| カスタムブロック | `GET` / `POST /sites/:site_id/blockEditor/blocks`、`GET` / `PUT` / `DELETE …/blocks/:block_id` | edit_be_blocks（テンプレートの編集） |
+| Webサービスパスワードの発行 | `POST /users/:user_id/apiPassword/issue` | 本人（`me`）か edit_other_profile |
+| サイトの Data API の許可 | `GET` / `PUT /sites/:site_id/dataApi` | システム管理者 |
+| アセットの差し替え | `POST /sites/:site_id/assets/:asset_id/replace` | edit_assets |
+| サイトにファイルを置く・消す | `POST /sites/:site_id/files/upload`、`DELETE /sites/:site_id/files?path=` | システム管理者＋`MtbProAllowFileUpload` |
+| 監査ログを読む | `GET /auditLogs`、`GET /auditLogs/:audit_log_id` | システム管理者 |
+
+## Data API の監査ログ
+
+**誰が・いつ・どのエンドポイントを・何を送って・結果どうなったか**を、専用のテーブル
+（`mt_mtbpro_audit`）に残します。MT のシステムログは Data API から全消しでき、
+読み取りも失敗も、どのエンドポイントかも残らないので、監査には使えません。
+
+| 残すもの | 中身 |
+| --- | --- |
+| 日時 | UTC（`createdAt` は `…Z`） |
+| 呼んだ人・IP・User-Agent | サインイン前の失敗（パスワード違い）も残る |
+| エンドポイント ID・メソッド・パス（クエリつき）・サイト | 本体・MtbPro・他のプラグインの全エンドポイント |
+| 送ったパラメータ | **秘密（password・token・session など）は `[redacted]`**。長い値は先頭だけ残し、元の長さと SHA-256 を添える |
+| 送ったファイル | 名前・大きさ・SHA-256（中身は残さない） |
+| 結果 | HTTP ステータス・エラー文・結果のリソース（`entry:42`）・かかった時間 |
+| 作業の説明 | mtb の `--audit-note` / `MTB_AUDIT_NOTE`（`X-MTB-Audit-Note` ヘッダ） |
+
+- **実行の前に1行書き、後で結果を書き足す。** 途中で落ちた操作は `status: 0` のまま残る
+- **消すエンドポイントは無い。** 消えるのは保持期間を過ぎたものだけ（定期タスク `MtbProAuditPurge`。
+  MT の定期タスクが動いている必要がある）
+- 書き込み（POST・PUT・DELETE）は既定で全部。読み取りは `MtbProAuditReads 1` で
+- 監査ログの閲覧そのものも残る（一覧では既定で除く。ページがずれるため。`includeAuditReads=true` で出る）
+- **残らないもの**: MT がハンドラに入る前に断るリクエスト（存在しないエンドポイント、サインインが
+  要るのにトークンが無い、サイトの Data API が無効）。これは Web サーバのアクセスログで補う
+- 監査ログが書けなくても操作は止めない（止めると MT が使えなくなる）。書けなかったことはシステムログに警告で残す
+
+```bash
+mtb audit-logs list --since 2026-10-01 --failed true
+mtb audit-logs list --user-name writer --endpoint update_entry --all
+mtb audit-logs list --note 移行
+```
+
+## 設定（mt-config.cgi）
+
+| 設定 | 既定 | 意味 |
+| --- | --- | --- |
+| `MtbProAllowFileUpload` | `0` | `1` で、サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）を有効にする |
+| `MtbProFileExtensions` | `js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest` | サイトのファイルとして置ける拡張子 |
+| `MtbProAuditLog` | `1` | Data API の監査ログを取る（`0` で止める） |
+| `MtbProAuditReads` | `0` | 読み取り（GET）も残す。件数が桁違いに増える |
+| `MtbProAuditValueLimit` | `2000` | 1つの値を残す長さの上限（文字数） |
+| `MtbProAuditRetentionDays` | `365` | 監査ログを残す日数（`0` で消さない） |
+
+**ファイルを書く系は4重に守っています。** システム管理者だけ／設定で明示的に有効化したときだけ／
+書き込み先はテーマのディレクトリかサイトの公開パスの中だけ（`..` や `.` で始まる名前は不可）／
+実行できる種類（.php .cgi .pl .sh .htaccess など）は設定に関係なく常に拒否。
+
+## 各機能の要点
+
+- **作成者**: `authorId` か `authorName`（サインイン名）のどちらか一方。保存と再構築は本体の
+  記事更新と同じ経路（コールバック・リビジョン・公開中なら再構築）。同じ作成者なら何もしない
+- **テーマのファイル**: `ThemesDirectory/<theme_id>/<path>/` に1ファイル書く。`theme.yaml` を
+  置けばテーマとして見える。同じ ID のテーマがあればそこへ、無ければ書き込める最初の
+  `ThemesDirectory` へ。`overwrite` の既定は真
+- **テーマ書き出しの設定**: `staticDirectories`（フォルダ名の配列）か `settings`（MT の保存形式）。
+  **テーマを適用すると MT がこの設定を消す**ので、書き出す前に入れる
+- **カスタムブロック**: 本文は MTBlockEditor 自身のブロック書き出しと同じ形（`block=` に JSON）。
+  サイト 0 は全体共通。`update` は書いた項目だけを変え、知らない項目名は 400
+- **Webサービスパスワード**: 発行した値は応答で1度だけ返る。前の値は使えなくなる
+- **Data API の許可**: サイト設定 → Webサービスと同じ保存処理。`DataAPIDisableSite` が
+  mt-config.cgi で固定されていれば 409
+- **アセットの差し替え**: ID・URL・ファイル名を保ったまま中身を入れ替える。拡張子が変わるものは 400。
+  サムネイルのキャッシュを消し、画像の寸法を取り直す。**MT のアップロード時の画像処理はかけない**
+- **サイトのファイル**: アセットにせずに公開パスへ書く（.js .html はアセットにできないため）
+
+## インストール
+
+`plugins/MtbPro` を MT の `PluginPath` のどれかに置き、**アップグレードを実行してから**
+MT を再起動します（監査ログのテーブルを作るため。管理画面に入ればアップグレード画面が出ます。
+コマンドなら `tools/upgrade --name <システム管理者>`）。
+
+```bash
+make deploy HOST=ec2-user@example.com ADMIN=admin   # 置き場所は /data/file/plugins（AWS の AMI）。ADMIN でアップグレードも流す
+make deploy HOST=... PLUGIN_DIR=/var/www/mt/plugins MT_HOME=/var/www/mt RESTART="sudo systemctl restart mt"
+```
+
+`make deploy` は、サーバ上の一時ディレクトリに置いて `config.yaml` と全 `.pm` を確かめてから
+差し替え、再起動します。入ったかは `mtb extensions check mtb-pro` で分かります。
+
+## 動作確認した環境
+
+- Movable Type 9.0.9（AWS Marketplace の AMI、Perl / Starman、MTBlockEditor 1.3.3）
+
+## 実装の注意（MT 本体の罠）
+
+- **`MT::Object::clear_cache` が効かない。** `cache_property` は `MT->request->cache('object_cache')` に
+  書くが、`clear_cache` は `MT->request('object_cache')`（stash）を消しに行く。作成者を変えても
+  応答と書き出すページに前の作成者が出る。置き場所を直接消している
+- **MTBlockEditor の `new_from_json` は第2引数を省けない。** 省くと `component()` が正規表現の
+  マッチ結果 `1` を返し、`1->translate` で 500 になる。コンポーネントを明示して渡している
+- **`param('file')` はファイル名として振る舞うオブジェクト。** 応答に入れると JSON にできずに 500
+- **インストーラが作った最初のサイトは Data API が無効。** システム管理者は素通りするので気づかない
+- **テーマの適用は書き出し設定を消す**（Data API の apply が `theme_export_settings(undef)`）
+- **列に `error` `result` という名前を付けられない。** `error` は MT::ErrorHandler、`result` は
+  Data::ObjectDriver のメソッドと重なり、書いたつもりで書けない／呼ぶと検索の中で落ちる
+- **列の読み出しは、値が空だとリストのコンテキストで空リストを返す。** ハッシュに並べると要素がずれる
+- **`audit => 1` の `created_on` は行によって時差が違う。** サイトに属する行はサイトの時差、属さない行は
+  サーバの時刻で入る。監査ログは UTC で自分で入れている
+- **Data API のコールバック `pre_run_data_api.<ID>` は、ID を付けない名前で全 ID を捕まえられる**
+
+## ライセンス
+
+商用ライセンス（条件は別途）。mtb 本体は OSS です。

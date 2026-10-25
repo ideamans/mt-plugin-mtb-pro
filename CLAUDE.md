@@ -1,0 +1,69 @@
+# CLAUDE.md — mt-plugin-mtb-pro
+
+Movable Type の Data API に「管理画面でしかできなかった操作」のエンドポイント（16本）と、
+**Data API の監査ログ**（記録＋読む2本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
+**商用パッケージ**（mtb 本体は OSS）。ライセンス表記を MIT に戻さないこと。
+
+**CLI 側は別リポジトリの mtb 拡張** `../mtb-plugin-pro`。2つで1組なので、
+エンドポイントを変えたら**必ず両方を直す**:
+
+| ここを変えたら | 拡張側で直すもの |
+| --- | --- |
+| ルート・メソッド・パラメータ（config.yaml・各 .pm） | `spec.json`。こちらの `OpenAPI.pm` も |
+| エンドポイント ID | `mtb-extension.json` の `requires.endpoints` |
+| 版 | `mtb-extension.json` の `requires.mtPlugin.version` |
+| 権限・エラー・挙動 | `llm.md` と `plugins/mtb-pro/skills/mtb-pro/SKILL.md` |
+
+## 構成
+
+| ファイル | 中身 |
+| --- | --- |
+| `config.yaml` | エンドポイント・コールバック・定期タスク・テーブルの登録と設定（`MtbProAllowFileUpload` `MtbProFileExtensions` `MtbProAudit*`） |
+| `lib/MtbPro/Util.pm` | 共通部品。**ファイルを書く系の守り（4つ）はここに集めてある** |
+| `lib/MtbPro/OpenAPI.pm` | 全エンドポイントの OpenAPI 定義（表1つ。`spec_<ID>` を生やす） |
+| `lib/MtbPro/DataAPI/Author.pm` | 作成者 |
+| `lib/MtbPro/DataAPI/Theme.pm` | テーマのファイル・書き出し設定 |
+| `lib/MtbPro/DataAPI/BlockEditor.pm` | カスタムブロック |
+| `lib/MtbPro/DataAPI/Access.pm` | Webサービスパスワード・サイトの Data API |
+| `lib/MtbPro/DataAPI/File.pm` | アセットの差し替え・サイトのファイル |
+| `lib/MtbPro/Audit.pm` | 監査ログの記録（`pre_run_data_api` / `post_run_data_api`）・保持期間の削除・UTC の時刻 |
+| `lib/MtbPro/AuditLog.pm` | 監査ログのテーブル（`mt_mtbpro_audit`） |
+| `lib/MtbPro/DataAPI/AuditLog.pm` | 監査ログを読む口（消す口は作らない） |
+
+## 守ること
+
+- **新しく足すのは「管理画面でできて Data API でできない」ものだけ。** 判断の基準は
+  mtb と同じ「サイトを1つ作り切れるか」。復元のような重くて戻せない操作は入れない
+- **ファイルを書く系は `require_file_upload` を通す**（システム管理者＋設定）。パスは
+  `safe_relative_dir` / `safe_file_name`、拡張子は `deny_executable` か `allowed_extension`。
+  1つでも飛ばすと、公開された Data API からサーバにファイルを置けてしまう
+- **保存は本体と同じ経路**（`save_object`、`build_post_save_sub`）。`->save` を直接呼ぶと
+  コールバックもリビジョンも再構築も飛ぶ
+- **権限は管理画面と同じ条件**。管理画面のコード（`lib/MT/CMS/*.pm`、プラグインの App/）を読んでから決める
+- **`config.yaml` の値に `: ` を含めるなら引用符で囲む。** YAML として読めないと MT ごと
+  起動しなくなる（説明文で実際に落ちた。`make deploy` は再起動の前に確かめる）
+- **テーブル（`MtbPro::AuditLog`）の列を変えたら `schema_version` を上げる。** 上げないと
+  列が作られない。上げたら利用者側でアップグレード（管理画面か `tools/upgrade`）が要る
+- **列に `error` `result` を使わない**（MT のメソッドと重なる。README「実装の注意」）。他にも
+  MT::Object / Data::ObjectDriver のメソッド名は避ける
+- **列の値をハッシュや関数の引数に並べるときは `scalar`**（空だと空リストになってずれる）
+- **監査ログの時刻は `MtbPro::Audit::utc_ts` で入れる。** `audit => 1` に任せると行ごとに時差が違う
+- **監査ログを消す口を作らない。** 消せると、問題のある操作をした当人が跡を消せる
+- **監査ログが書けなくても操作を止めない**（`eval` で囲み、システムログに警告）
+- **`$app->param(...)` を関数の引数に直接書くときは `scalar`**（リストで評価されて引数がずれる）
+- **`my ($a, $b) = f() or return` と書かない。** リストの代入は要素数が値なので止まらない
+- README「実装の注意」の MT 本体の罠（`clear_cache`・`new_from_json`・`param('file')`）を踏まない
+
+## 確認
+
+```bash
+make deploy HOST=ec2-user@<host>            # schema_version を上げたら ADMIN=<管理者> も
+export MTB_EXTENSIONS_PATH=../mtb-plugin-pro
+mtb extensions check mtb-pro
+```
+
+エンドポイントを一通り叩く手順は拡張の `llm.md` の例がそのまま使える。叩いた結果は
+`mtb audit-logs list --since <開始時刻>` で、全部が監査ログに残ったかまで確かめる。**一般ユーザーでの権限の
+確認は、そのサイトの Data API を先に許可してから**行うこと（`mtb sites data-api update
+<site> --enabled true`）。無効のままだと、本体が先に中身の無い 403 を返すので、こちらの
+権限チェックを確かめたつもりで確かめていない（実際にそうなっていた）。

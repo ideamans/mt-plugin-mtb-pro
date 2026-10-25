@@ -1,0 +1,181 @@
+id: MtbPro
+name: MtbPro
+key: MtbPro
+version: 0.1.0
+description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files.">'
+author_name: ideaman's Inc.
+author_link: https://www.ideamans.com/
+plugin_link: https://github.com/ideamans/mt-plugin-mtb-pro
+# 監査ログのテーブル（mt_mtbpro_audit）を持つ。版を変えたらアップグレードが要る。
+schema_version: 0.1
+
+object_types:
+  mtbpro_audit: MtbPro::AuditLog
+l10n_lexicon:
+  ja:
+    "Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files.": "管理画面でしかできない操作の Data API エンドポイントを追加します（記事の作成者・テーマのファイルと書き出し設定・カスタムブロック・Webサービスパスワード・サイトの Data API 設定・アセットの差し替え・サイトのファイル）。"
+
+# サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）は、
+# mt-config.cgi に MtbProAllowFileUpload 1 を書いたときだけ動く。
+config_settings:
+  # Data API の監査ログ。書き込み（POST・PUT・DELETE）は既定で全部残す。
+  MtbProAuditLog:
+    default: 1
+  # 読み取り（GET）も残すか。件数が桁違いに増える。
+  MtbProAuditReads:
+    default: 0
+  # 1つの値を残す長さの上限（超えたら先頭だけ残し、長さと SHA-256 を添える）。
+  MtbProAuditValueLimit:
+    default: 2000
+  # 保持する日数（0 なら消さない）。消すのは定期タスク。
+  MtbProAuditRetentionDays:
+    default: 365
+  MtbProAllowFileUpload:
+    default: 0
+  MtbProFileExtensions:
+    default: js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest
+
+# ID を付けない名前で登録すると、全エンドポイントの前後で呼ばれる。
+callbacks:
+  pre_run_data_api: $MtbPro::MtbPro::Audit::pre_run
+  post_run_data_api: $MtbPro::MtbPro::Audit::post_run
+
+tasks:
+  MtbProAuditPurge:
+    label: Purge expired Data API audit logs
+    frequency: 86400
+    code: $MtbPro::MtbPro::Audit::purge
+
+applications:
+  data_api:
+    endpoints:
+      -
+        id: update_entry_author
+        route: /sites/:site_id/entries/:entry_id/author
+        verb: PUT
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Author::update_entry_author'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_update_entry_author'
+        default_params:
+          saveRevision: 1
+      -
+        id: update_page_author
+        route: /sites/:site_id/pages/:page_id/author
+        verb: PUT
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Author::update_page_author'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_update_page_author'
+        default_params:
+          saveRevision: 1
+      -
+        id: upload_theme_file
+        route: /themes/:theme_id/files/upload
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Theme::upload_file'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_upload_theme_file'
+      -
+        id: get_theme_export_settings
+        route: /sites/:site_id/themeExportSettings
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Theme::get_export_settings'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_get_theme_export_settings'
+      -
+        id: update_theme_export_settings
+        route: /sites/:site_id/themeExportSettings
+        verb: PUT
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Theme::update_export_settings'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_update_theme_export_settings'
+      -
+        id: list_block_editor_blocks
+        route: /sites/:site_id/blockEditor/blocks
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::BlockEditor::list'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_list_block_editor_blocks'
+      -
+        id: create_block_editor_block
+        route: /sites/:site_id/blockEditor/blocks
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::BlockEditor::create'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_create_block_editor_block'
+      -
+        id: get_block_editor_block
+        route: /sites/:site_id/blockEditor/blocks/:block_id
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::BlockEditor::get'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_get_block_editor_block'
+      -
+        id: update_block_editor_block
+        route: /sites/:site_id/blockEditor/blocks/:block_id
+        verb: PUT
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::BlockEditor::update'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_update_block_editor_block'
+      -
+        id: delete_block_editor_block
+        route: /sites/:site_id/blockEditor/blocks/:block_id
+        verb: DELETE
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::BlockEditor::delete'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_delete_block_editor_block'
+      -
+        id: issue_api_password
+        route: /users/:user_id/apiPassword/issue
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Access::issue_api_password'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_issue_api_password'
+      -
+        id: get_site_data_api
+        route: /sites/:site_id/dataApi
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Access::get_data_api'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_get_site_data_api'
+      -
+        id: update_site_data_api
+        route: /sites/:site_id/dataApi
+        verb: PUT
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Access::update_data_api'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_update_site_data_api'
+      -
+        id: replace_asset
+        route: /sites/:site_id/assets/:asset_id/replace
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::File::replace_asset'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_replace_asset'
+      -
+        id: upload_site_file
+        route: /sites/:site_id/files/upload
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::File::upload_site_file'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_upload_site_file'
+      -
+        id: delete_site_file
+        route: /sites/:site_id/files
+        verb: DELETE
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::File::delete_site_file'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_delete_site_file'
+      -
+        id: list_audit_logs
+        route: /auditLogs
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::AuditLog::list'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_list_audit_logs'
+      -
+        id: get_audit_log
+        route: /auditLogs/:audit_log_id
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::AuditLog::get'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_get_audit_log'
