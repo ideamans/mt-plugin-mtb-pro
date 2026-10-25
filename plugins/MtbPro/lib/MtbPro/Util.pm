@@ -116,6 +116,9 @@ sub write_upload {
     my $dest = File::Spec->catfile( $dir, $name );
     my $fmgr = $args{fmgr} || MT::FileMgr->new('Local');
 
+    # guard は書く先が決まってから見る（アセットのファイルかどうかなど）。
+    if ( $args{guard} ) { $args{guard}->( $app, $dest ) or return; }
+
     my $existed = $fmgr->exists($dest) ? 1 : 0;
     return $app->error( "A file named '$name' already exists.", 409 )
         if $existed && !$args{overwrite};

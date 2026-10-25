@@ -47,15 +47,26 @@ sub _resource {
 
 # 日付は 2026-10-25 か 2026-10-25T09:00:00（+09:00 などの時差つきも可）。
 # 監査ログの created_on は UTC なので、時刻を UTC に直してから比べる。
-# 時差の無い指定（2026-10-25）は UTC として扱う。
+#
+# 時差の無い指定は MT のタイムゾーン（DefaultTimezone）の時刻として読む。
+# 人もエージェントも「今日」を現地の日付で打つので、UTC として読むと
+# 日本時間の 0〜9 時の操作が前日に落ちる（実地テストで今日の分が0件になった）。
+# 日付だけの until はその日の終わりまで含める（--since と --until に同じ日を
+# 渡して1日分が取れるように）。
 sub _ts {
     my ( $app, $name ) = @_;
     my $v = $app->param($name);
     return ( 1, undef ) unless defined $v && length $v;
-    my $epoch = MtbPro::Audit::parse_iso($v);
+    my $epoch = MtbPro::Audit::parse_iso( $v, _default_offset() );
     return ( 0, $app->error( qq{A parameter "$name" must be a date (2026-10-25 or 2026-10-25T09:00:00+09:00).}, 400 ) )
         unless $epoch;
+    $epoch += 86399 if $name eq 'until' && $v =~ /\A\s*\d{4}-\d{2}-\d{2}\s*\z/;
     ( 1, MtbPro::Audit::utc_ts($epoch) );
+}
+
+sub _default_offset {
+    my $tz = MT->config->DefaultTimezone;
+    defined $tz && $tz =~ /\A[+-]?\d+(?:\.\d+)?\z/ ? $tz : 0;
 }
 
 sub list {
@@ -103,7 +114,14 @@ sub list {
 
     my $total = $model->count( \%terms, {%range} );
     my @logs  = $model->load( \%terms, { %range, sort => 'id', direction => $order, limit => $limit, offset => $offset } );
-    +{ totalResults => $total + 0, items => [ map { _resource($_) } @logs ] };
+    # どう解釈したかを返す。時差の無い指定を打った人が、範囲を確かめられるように。
+    my %applied;
+    $applied{since} = MtbPro::Audit::utc_iso($since) if $since;
+    $applied{until} = MtbPro::Audit::utc_iso($until) if $until;
+    +{  totalResults => $total + 0,
+        items        => [ map { _resource($_) } @logs ],
+        ( %applied ? ( range => \%applied ) : () ),
+    };
 }
 
 sub get {

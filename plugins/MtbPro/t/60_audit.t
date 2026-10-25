@@ -173,6 +173,20 @@ test_data_api(
             params       => { since => '2000-01-01T09:00:00+09:00', until => '2000-01-02' },
             complete     => sub { is( body_of( $_[1] )->{totalResults}, 0, '昔の範囲には無い' ) },
         },
+        {   note         => '読む: 時差の無い日付は DefaultTimezone で読み、日付だけの until はその日の終わりまで',
+            path         => '/v7/auditLogs',
+            method       => 'GET',
+            is_superuser => 1,
+            params       => { since => '2026-10-26', until => '2026-10-26' },
+            config       => { DefaultTimezone => 9 },
+            complete     => sub {
+                is_deeply(
+                    body_of( $_[1] )->{range},
+                    { since => '2026-10-25T15:00:00Z', until => '2026-10-26T14:59:59Z' },
+                    '日本時間の 10/26 まる1日'
+                );
+            },
+        },
         {   note         => '読む: 日付が読めない',
             path         => '/v7/auditLogs',
             method       => 'GET',
@@ -218,6 +232,8 @@ subtest '日付の解釈（時差つきは UTC に直す）' => sub {
     is( MtbPro::Audit::utc_iso( MtbPro::Audit::utc_ts( MtbPro::Audit::parse_iso('2026-10-25T09:00:00+09:00') ) ), '2026-10-25T00:00:00Z', '+09:00' );
     is( MtbPro::Audit::utc_iso( MtbPro::Audit::utc_ts( MtbPro::Audit::parse_iso('2026-10-25') ) ), '2026-10-25T00:00:00Z', '日付だけは UTC の 0 時' );
     is( MtbPro::Audit::utc_iso( MtbPro::Audit::utc_ts( MtbPro::Audit::parse_iso('2026-10-25T09:00:00-0500') ) ), '2026-10-25T14:00:00Z', '-0500' );
+    is( MtbPro::Audit::utc_iso( MtbPro::Audit::utc_ts( MtbPro::Audit::parse_iso( '2026-10-26', 9 ) ) ), '2026-10-25T15:00:00Z', '時差の無いものは既定の時差で' );
+    is( MtbPro::Audit::utc_iso( MtbPro::Audit::utc_ts( MtbPro::Audit::parse_iso( '2026-10-26T00:00:00Z', 9 ) ) ), '2026-10-26T00:00:00Z', 'Z は既定の時差に左右されない' );
     ok( !defined MtbPro::Audit::parse_iso('2026-13-40'), '存在しない日付' );
 };
 

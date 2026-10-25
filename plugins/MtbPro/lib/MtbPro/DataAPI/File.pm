@@ -89,6 +89,28 @@ sub _site_url {
     $url . join( '', map {"$_/"} @$dirs ) . $name;
 }
 
+# そのファイルを持つアセット。サイトのファイルの口で消したり上書きしたり
+# すると、アセットの記録（寸法・サイズ）が実物と食い違うか、ファイルの無い
+# アセットが残る。アセットには専用の口（差し替え・削除）がある。
+sub _owned_by_asset {
+    my ( $app, $site, $dest ) = @_;
+    my ( undef, undef, $name ) = File::Spec->splitpath($dest);
+    my $want = File::Spec->canonpath($dest);
+    my @assets = MT->model('asset')->load( { blog_id => $site->id, file_name => $name, class => '*' } );
+    for my $asset (@assets) {
+        my $path = $asset->file_path;
+        next unless defined $path && File::Spec->canonpath($path) eq $want;
+        return $app->error(
+            sprintf(
+                'This file belongs to asset ID %s. Use the asset endpoints instead (replace: mtb sites assets replace %s %s, delete: mtb sites assets delete %s %s).',
+                $asset->id, $site->id, $asset->id, $site->id, $asset->id
+            ),
+            409
+        );
+    }
+    1;
+}
+
 sub upload_site_file {
     my ( $app, $endpoint ) = @_;
     require_file_upload($app) or return;
@@ -107,6 +129,7 @@ sub upload_site_file {
         overwrite => $overwrite,
         fmgr      => $site->file_mgr,
         check     => \&allowed_extension,
+        guard     => sub { _owned_by_asset( $_[0], $site, $_[1] ) },
     ) or return;
 
     $app->log(
@@ -136,11 +159,16 @@ sub delete_site_file {
     my @parts = @$parts;
     return $app->error( 'A parameter "path" must point to a file.', 400 ) unless @parts;
     my $name = pop @parts;
-    allowed_extension( $app, $name ) or return;
-
     my $dest = File::Spec->catfile( $root, @parts, $name );
+    # ディレクトリを先に断る。拡張子の判定に回すと「js という種類は許可されて
+    # いない」という的外れな文になる（実地テストで /assets/js を指して出た）。
+    return $app->error( "A parameter \"path\" points to a directory ($path); only files can be deleted, one at a time.", 400 )
+        if -d $dest;
+    allowed_extension( $app, $name ) or return;
+    _owned_by_asset( $app, $site, $dest ) or return;
+
     my $fmgr = $site->file_mgr;
-    return $app->error( 'File not found', 404 ) unless $fmgr->exists($dest) && -f $dest;
+    return $app->error( "File not found: $path", 404 ) unless $fmgr->exists($dest) && -f $dest;
     $fmgr->delete($dest) or return $app->error( 'Cannot delete the file: ' . $fmgr->errstr, 500 );
 
     $app->log(

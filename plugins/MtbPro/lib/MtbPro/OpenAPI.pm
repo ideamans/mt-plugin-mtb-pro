@@ -101,7 +101,7 @@ my %SPECS = (
     create_block_editor_block => _spec(
         tags        => ['BlockEditor'],
         summary     => 'Create a custom block',
-        description => 'The block takes the fields of the block export: identifier, label, html, class_name, icon, can_remove_block, wrap_root_block, preview_header, block_display_options, show_preview.',
+        description => 'The block takes the fields of the block export: identifier, label, html, class_name, icon, can_remove_block, wrap_root_block, preview_header, block_display_options, show_preview. identifier (letters, digits and _ only) and label are required. html is block markup (<!-- mt-beb --><p>...</p><!-- /mt-beb -->), not raw HTML; the wrapper comes from class_name and wrap_root_block.',
         permissions => '- edit_be_blocks (edit_templates)',
         body        => _form( block => { type => 'object', description => 'The block.' } ),
     ),
@@ -148,7 +148,7 @@ my %SPECS = (
     upload_site_file => _spec(
         tags        => ['Sites'],
         summary     => 'Upload a file under the site path without making it an asset',
-        description => "For files assets cannot hold (.js, .html and so on). Extensions are limited to MtbProFileExtensions. $upload_note",
+        description => "For files assets cannot hold (.js, .html and so on). Extensions are limited to MtbProFileExtensions. A file that belongs to an asset is refused (409); use the asset endpoints. $upload_note",
         permissions => '- system administrator',
         body        => _multipart(
             file      => { type => 'string',  format => 'binary', description => 'The file.' },
@@ -159,7 +159,7 @@ my %SPECS = (
     delete_site_file => _spec(
         tags        => ['Sites'],
         summary     => 'Delete a file under the site path',
-        description => "Extensions are limited to MtbProFileExtensions. $upload_note",
+        description => "One file at a time (a directory is refused). Extensions are limited to MtbProFileExtensions. A file that belongs to an asset is refused (409). $upload_note",
         permissions => '- system administrator',
         parameters  => [ { name => 'path', in => 'query', required => \1, schema => { type => 'string' }, description => 'File under the site path (e.g. /js/app.js).' } ],
     ),
@@ -168,12 +168,12 @@ my %SPECS = (
 $SPECS{list_audit_logs} = _spec(
     tags        => ['AuditLogs'],
     summary     => 'Retrieve the Data API audit log',
-    description => 'Every Data API call that changes something (and reads, when MtbProAuditReads is on), with who, when, what was sent and the result. Secrets are redacted; uploaded files are recorded by name, size and SHA-256. There is no endpoint to delete entries.',
+    description => 'Every Data API call that changes something (and reads, when MtbProAuditReads is on), with who, when, what was sent and the result. Secrets are redacted; uploaded files are recorded by name, size and SHA-256. Times are UTC; since and until without an offset are read in DefaultTimezone, and the list has the UTC range used (range). There is no endpoint to delete entries.',
     permissions => '- system administrator',
     parameters  => [
         map { { name => $_->[0], in => 'query', schema => { type => $_->[1] }, description => $_->[2] } }
-            [ since     => 'string',  'From this date (2026-10-25 or 2026-10-25T09:00:00+09:00).' ],
-            [ until     => 'string',  'Up to this date.' ],
+            [ since     => 'string',  'From this date (2026-10-25 or 2026-10-25T09:00:00+09:00; without an offset it is read in DefaultTimezone).' ],
+            [ until     => 'string',  'Up to this date (a date alone includes that whole day).' ],
             [ userName  => 'string',  'Sign-in name of the caller.' ],
             [ userId    => 'integer', 'ID of the caller.' ],
             [ siteId    => 'integer', 'Site the call was made in.' ],

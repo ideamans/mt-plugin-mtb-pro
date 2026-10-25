@@ -202,9 +202,10 @@ sub utc_ts {
 }
 
 # 2026-10-25 / 2026-10-25T09:00 / 2026-10-25T09:00:00+09:00 / ...Z を epoch に。
-# 時差の無いものは UTC として扱う。読めなければ undef。
+# 時差の無いものは $default_offset 時間（省略時は 0 = UTC）の時刻として扱う。
+# 読めなければ undef。
 sub parse_iso {
-    my ($v) = @_;
+    my ( $v, $default_offset ) = @_;
     return undef unless defined $v;
     my ( $y, $m, $d, $H, $M, $S, $tz ) = $v =~ m{
         \A\s*(\d{4})-(\d{2})-(\d{2})
@@ -218,6 +219,9 @@ sub parse_iso {
         my ( $sign, $th, $tm ) = $tz =~ /\A([+-])(\d{2}):?(\d{2})\z/;
         my $offset = ( $th * 3600 + $tm * 60 ) * ( $sign eq '+' ? 1 : -1 );
         $epoch -= $offset;
+    }
+    elsif ( !$tz && $default_offset ) {
+        $epoch -= int( $default_offset * 3600 );
     }
     $epoch;
 }

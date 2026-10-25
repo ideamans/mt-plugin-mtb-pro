@@ -32,6 +32,45 @@ sub _from_json {
     $model->new_from_json( {%$data}, MT->component('MTBlockEditor') );
 }
 
+# MTBlockEditor の検証は、ラベルが空でも identifier にハイフンがあっても
+# アイコンが大きすぎても、同じ「Invalid value」しか返さない（実地テストで
+# identifier=tmp-banner が 409 Invalid value になり、何を直せばよいか分からなかった）。
+# 同じ条件を先に見て、どの項目がなぜ駄目かを返す。重なりの判定は本体に任せる。
+# 見るのは new_from_json に渡す前の値。ラベルが無いと new_from_json の中の
+# 翻訳で落ちて 500 になる。
+my $MAX_ICON = 10 * 1024 * 1.4;    # MTBlockEditor の MAX_ICON_SIZE_HARD と同じ
+
+sub _validate {
+    my ( $app, $data ) = @_;
+    my $label = $data->{label};
+    return $app->error( 'A "label" is required.', 400 )
+        unless defined $label && $label ne '';
+    my $identifier = $data->{identifier};
+    return $app->error( 'An "identifier" is required.', 400 )
+        unless defined $identifier && $identifier ne '';
+    return $app->error(
+        qq{Invalid "identifier": $identifier. Use only letters, digits and underscores (no hyphens), e.g. } . _suggest($identifier),
+        400 )
+        unless $identifier =~ /\A[a-zA-Z0-9_]+\z/;
+    return $app->error( sprintf( 'The "icon" is too large (%d bytes; at most about 10KB before base64).', length $data->{icon} ), 400 )
+        if length( $data->{icon} // '' ) > $MAX_ICON;
+    1;
+}
+
+sub _suggest {
+    my ($v) = @_;
+    ( my $s = $v ) =~ s/[^a-zA-Z0-9_]+/_/g;
+    $s =~ s/\A_+|_+\z//g;
+    length $s ? $s : 'my_block';
+}
+
+# 先に _validate を通していれば、本体の save が断る理由は identifier の重なりだけ（409）。
+sub _save {
+    my ( $app, $block ) = @_;
+    $block->save or return $app->error( 'Saving block failed: ' . $block->errstr, 409 );
+    1;
+}
+
 sub _site_id {
     my ($app) = @_;
     my $id = $app->param('site_id');
@@ -89,9 +128,10 @@ sub create {
     $data->{wrap_root_block} = 1 unless exists $data->{wrap_root_block};
     # icon を省くと MTBlockEditor の検証（length $self->icon）が未定義の値で警告を出す。
     $data->{icon} = '' unless defined $data->{icon};
+    _validate( $app, $data ) or return;
     my $block = _from_json( $model, $data );
     $block->blog_id($blog_id);
-    $block->save or return $app->error( 'Saving block failed: ' . $block->errstr, 409 );
+    _save( $app, $block ) or return;
     _log( $app, $block, 'created' );
     _resource($block);
 }
@@ -105,13 +145,14 @@ sub update {
     _reject_unknown( $app, $data ) or return;
 
     my %merged = ( %{ $block->export_to_json }, %$data );
+    _validate( $app, \%merged ) or return;
     my $fresh = _from_json( _model($app), \%merged );
     for my $col (qw(identifier class_name label icon html can_remove_block root_block
         preview_header addable_block_types show_preview))
     {
         $block->$col( $fresh->$col );
     }
-    $block->save or return $app->error( 'Saving block failed: ' . $block->errstr, 409 );
+    _save( $app, $block ) or return;
     _log( $app, $block, 'updated' );
     _resource($block);
 }
