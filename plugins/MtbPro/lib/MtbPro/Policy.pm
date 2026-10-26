@@ -126,6 +126,7 @@ sub get_endpoint_policy {
 }
 
 # プラグインの設定画面（システム）。表は @GROUPS から作る（エンドポイントを足したらここに出る）。
+# 一覧は「チェックしたものだけ許可する」のときだけ見せる。隠しているあいだもチェックは送られ、保存される。
 sub config_template {
     my ( $plugin, $param, $scope ) = @_;
     my $saved   = _saved_list();
@@ -139,14 +140,15 @@ sub config_template {
 <p><__trans phrase="Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API."></p>
 <div class="form-group">
   <div class="form-check">
-    <input type="radio" class="form-check-input" id="mtbpro-restricted-0" name="restricted" value="0"@{[ $r ? '' : ' checked="checked"' ]}>
+    <input type="radio" class="form-check-input" id="mtbpro-restricted-0" name="restricted" value="0" onchange="mtbproToggle()"@{[ $r ? '' : ' checked="checked"' ]}>
     <label class="form-check-label" style="font-weight:normal" for="mtbpro-restricted-0"><__trans phrase="Allow all endpoints (while building)"></label>
   </div>
   <div class="form-check">
-    <input type="radio" class="form-check-input" id="mtbpro-restricted-1" name="restricted" value="1"@{[ $r ? ' checked="checked"' : '' ]}>
+    <input type="radio" class="form-check-input" id="mtbpro-restricted-1" name="restricted" value="1" onchange="mtbproToggle()"@{[ $r ? ' checked="checked"' : '' ]}>
     <label class="form-check-label" style="font-weight:normal" for="mtbpro-restricted-1"><__trans phrase="Allow only the endpoints checked below (in operation)"></label>
   </div>
 </div>
+<div id="mtbpro-endpoints"@{[ $r ? '' : ' style="display:none"' ]}>
 <p>
   <button type="button" class="btn btn-default btn-sm" onclick="mtbproCheck('recommended')"><__trans phrase="Check the recommended (read only and content)"></button>
   <button type="button" class="btn btn-default btn-sm" onclick="mtbproCheck('all')"><__trans phrase="Check all"></button>
@@ -167,8 +169,13 @@ HTML
         $out .= "</fieldset>\n";
     }
     $out .= <<'HTML';
+</div>
 <p class="text-muted"><__trans phrase="The audit log and this setting can always be read through the Data API. Calls to a closed endpoint are refused with 403 and recorded in the audit log."></p>
 <script>
+function mtbproToggle() {
+  var on = document.getElementById('mtbpro-restricted-1').checked;
+  document.getElementById('mtbpro-endpoints').style.display = on ? '' : 'none';
+}
 function mtbproCheck(which) {
   document.querySelectorAll('input.mtbpro-endpoint').forEach(function (el) {
     el.checked = which === 'all' || (which === 'recommended' && el.getAttribute('data-recommended') === '1');

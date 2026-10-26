@@ -167,7 +167,8 @@ test_data_api(
         like( $html, qr/name="allowed_endpoints" value="$_"/, "$_ のチェックボックスがある" ) for @{ $g->{endpoints} };
     }
     unlike( $html, qr/value="list_audit_logs"/, '常に開いているものは選ばせない' );
-    like( $html, qr/id="mtbpro-restricted-1" name="restricted" value="1" checked/, '運用時が選ばれている' );
+    like( $html, qr/id="mtbpro-restricted-1" name="restricted" value="1" onchange="mtbproToggle\(\)" checked/, '運用時が選ばれている' );
+    like( $html, qr/<div id="mtbpro-endpoints">/, '運用時は一覧を見せる' );
     like( $html, qr/value="get_directory" data-recommended="1" checked/, '保存したものにチェック' );
     like( $html, qr/value="issue_api_password" data-recommended="0">/, '保存していないものはチェックなし' );
 
@@ -176,7 +177,8 @@ test_data_api(
     $pdata->remove if $pdata->id;
     MT->request( 'plugin_config.' . $plugin->id, undef );
     $html = $plugin->config_template( {}, 'system' );
-    like( $html, qr/id="mtbpro-restricted-0" name="restricted" value="0" checked/, '既定は構築時' );
+    like( $html, qr/id="mtbpro-restricted-0" name="restricted" value="0" onchange="mtbproToggle\(\)" checked/, '既定は構築時' );
+    like( $html, qr/<div id="mtbpro-endpoints" style="display:none">/, '構築時は一覧を隠す' );
     like( $html, qr/value="update_entry_author" data-recommended="1" checked/, 'おすすめにはチェック' );
     like( $html, qr/value="import_users_bulk" data-recommended="0">/, '危ないものはチェックなし' );
 }
