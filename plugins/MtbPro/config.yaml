@@ -14,7 +14,7 @@ object_types:
 l10n_lexicon:
   ja:
     "Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.": "管理画面でのみ可能な操作を Data API のエンドポイントとして追加します（記事の作成者、テーマのファイルとエクスポート設定、カスタムブロック、Webサービスパスワード、サイトの Data API 設定、アセットの差し替え、サイトのファイル）。Movable Type Advanced では、ユーザーの一括インポート・エクスポートと、変更内容を返す LDAP 同期も利用できます。"
-    "Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API.": "Data API で利用できる MtbPro のエンドポイントを選択します。サイトの構築中はすべて許可し、運用開始前に危険な操作を禁止してください。この設定はこの画面でのみ変更できます（Data API からは変更できません）。"
+    "Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API.": "Data API で利用できる MtbPro のエンドポイントを選択します。サイトの構築中はすべて許可し、運用開始前に危険な操作を禁止してください。この設定はこの画面でのみ変更でき、Data API からは変更できません。"
     "Allow all endpoints (while building)": "すべて許可する（構築時）"
     "Allow only the endpoints checked below (in operation)": "チェックしたエンドポイントのみ許可する（運用時）"
     "Check the recommended (read only and content)": "推奨設定を選択（読み取りとコンテンツ）"
@@ -28,7 +28,7 @@ l10n_lexicon:
     "Writes and deletes files in themes and under the site path. They also need MtbProAllowFileUpload 1 in mt-config.cgi.": "テーマおよびサイトパス配下のファイルを作成・削除します。mt-config.cgi に MtbProAllowFileUpload 1 の設定も必要です。"
     "Access and users": "アクセス権とユーザー"
     "Issues passwords, opens the Data API of a site, and registers, changes or deletes users. The most dangerous group.": "パスワードの発行、サイトの Data API の許可、ユーザーの登録・変更・削除を行います。最も危険な操作です。"
-    "The audit log and this setting can always be read through the Data API. Calls to a closed endpoint are refused with 403 and recorded in the audit log.": "監査ログとこの設定は、常に Data API から取得できます。禁止したエンドポイントへのリクエストは 403 エラーとなり、監査ログに記録されます。"
+    "The audit log and this setting can always be read through the Data API. Calls to a closed endpoint are refused with 403 and recorded in the audit log.": "監査ログとこの設定は常に Data API から取得できます。禁止したエンドポイントへのリクエストは 403 エラーとなり、監査ログに記録されます。"
     "Change the author of an entry": "記事の作成者を変更する"
     "Change the author of a page": "ウェブページの作成者を変更する"
     "Upload a file into a theme directory": "テーマのディレクトリにファイルをアップロードする"
