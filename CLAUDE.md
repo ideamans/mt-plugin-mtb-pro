@@ -1,7 +1,7 @@
 # CLAUDE.md — mt-plugin-mtb-pro
 
 Movable Type の Data API に「管理画面でしかできなかった操作」のエンドポイント（16本）と、
-**Data API の監査ログ**（記録＋読む2本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
+**Data API の監査ログ**（記録＋読む2本）、**Movable Type Advanced の利用者の一括処理と LDAP**（4本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
 **商用パッケージ**（mtb 本体は OSS）。ライセンス表記を MIT に戻さないこと。
 
 **CLI 側は別リポジトリの mtb 拡張** `../mtb-plugin-pro`。2つで1組なので、
@@ -25,6 +25,8 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 | `lib/MtbPro/DataAPI/Theme.pm` | テーマのファイル・書き出し設定 |
 | `lib/MtbPro/DataAPI/BlockEditor.pm` | カスタムブロック |
 | `lib/MtbPro/DataAPI/Access.pm` | Webサービスパスワード・サイトの Data API |
+| `lib/MtbPro/DataAPI/Directory.pm` | 利用者の管理の診断・LDAP の同期（変わったものを返す）。Enterprise.pack を使う |
+| `lib/MtbPro/DataAPI/UserBulk.pm` | 利用者の一括の書き出し・取り込み（行ごとの結果）。Enterprise.pack の BulkCreation を使う |
 | `lib/MtbPro/DataAPI/File.pm` | アセットの差し替え・サイトのファイル |
 | `lib/MtbPro/Audit.pm` | 監査ログの記録（`pre_run_data_api` / `post_run_data_api`）・保持期間の削除・UTC の時刻 |
 | `lib/MtbPro/AuditLog.pm` | 監査ログのテーブル（`mt_mtbpro_audit`） |
@@ -59,6 +61,10 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 **MT 本体のテスト基盤に乗せる**（`plugins/MtbPro/t/*.t`、`MT::Test::Env` と `MT::Test::DataAPI` の
 `test_data_api`）。本体の CI と同じイメージで `make test`。機能を足したら、成功だけでなく
 **断る側**（権限・有効化・不正な値）のケースも書く。CI（`.github/workflows/test.yml`）も同じ `make test`。
+
+**Enterprise.pack（Movable Type Advanced）が要る動きは、ここのテストでは確かめられない**（テストの MT は GitHub 版で
+Enterprise.pack が無い。`t/70_directory.t` は断り方と、どの MT でも動く部分だけ）。MTA は `../mt-launcher` で手元に立て、
+拡張側の `make e2e-mta` で確かめる。MT 側のコードは `MTBPRO_DIR` でマウントされるので、直したら `docker compose restart mt`。
 
 テストを書くときの罠（実際に踏んだ）:
 

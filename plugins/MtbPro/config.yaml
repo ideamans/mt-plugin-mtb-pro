@@ -1,8 +1,8 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.1.0
-description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files.">'
+version: 0.2.0
+description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
 plugin_link: https://github.com/ideamans/mt-plugin-mtb-pro
@@ -13,7 +13,7 @@ object_types:
   mtbpro_audit: MtbPro::AuditLog
 l10n_lexicon:
   ja:
-    "Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files.": "管理画面でしかできない操作の Data API エンドポイントを追加します（記事の作成者・テーマのファイルと書き出し設定・カスタムブロック・Webサービスパスワード・サイトの Data API 設定・アセットの差し替え・サイトのファイル）。"
+    "Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.": "管理画面でしかできない操作の Data API エンドポイントを追加します（記事の作成者・テーマのファイルと書き出し設定・カスタムブロック・Webサービスパスワード・サイトの Data API 設定・アセットの差し替え・サイトのファイル）。Movable Type Advanced では、利用者の一括の取り込み・書き出しと、変わったものを返す LDAP の同期も使えます。"
 
 # サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）は、
 # mt-config.cgi に MtbProAllowFileUpload 1 を書いたときだけ動く。
@@ -165,6 +165,34 @@ applications:
         version: 1
         handler: '$MtbPro::MtbPro::DataAPI::File::delete_site_file'
         openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_delete_site_file'
+      -
+        id: get_directory
+        route: /directory
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Directory::get_directory'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_get_directory'
+      -
+        id: synchronize_directory
+        route: /directory/synchronize
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::Directory::synchronize_directory'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_synchronize_directory'
+      -
+        id: export_users_bulk
+        route: /users/bulk
+        verb: GET
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::UserBulk::export_users'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_export_users_bulk'
+      -
+        id: import_users_bulk
+        route: /users/bulk
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::DataAPI::UserBulk::import_users'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_import_users_bulk'
       -
         id: list_audit_logs
         route: /auditLogs

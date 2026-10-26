@@ -16,6 +16,15 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | アセットの差し替え | `POST /sites/:site_id/assets/:asset_id/replace` | edit_assets |
 | サイトにファイルを置く・消す | `POST /sites/:site_id/files/upload`、`DELETE /sites/:site_id/files?path=` | システム管理者＋`MtbProAllowFileUpload` |
 | 監査ログを読む | `GET /auditLogs`、`GET /auditLogs/:audit_log_id` | システム管理者 |
+| 利用者の管理の診断（Enterprise.pack・LDAP の設定の落とし穴） | `GET /directory`（`test=1` で LDAP を実際に引く） | システム管理者 |
+| LDAP と同期し、変わったものを返す | `POST /directory/synchronize` | システム管理者・**Movable Type Advanced** |
+| 利用者を行で書き出す（UTF-8） | `GET /users/bulk`（`output=csv` で CSV） | システム管理者 |
+| 利用者を一括で登録・更新・削除（行ごとの結果） | `POST /users/bulk`（`users` の JSON か `file` の CSV、`validateOnly`） | システム管理者・**Movable Type Advanced** |
+
+**Movable Type Advanced の4本**は Enterprise.pack の処理（`MT::Auth->synchronize_author` / `synchronize_group`、
+`MT::Enterprise::BulkCreation`）をそのまま呼び、本体のエンドポイントの扱いにくいところを埋める
+（書き出しが Shift_JIS・取り込みの列の数・同期が失敗しても success）。Enterprise.pack が無い MT では 409
+（`/directory` と `GET /users/bulk` はどの MT でも動く）。
 
 ## Data API の監査ログ
 
@@ -28,7 +37,7 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | 日時 | UTC（`createdAt` は `…Z`）。絞り込みの `since` / `until` は時差が無ければ `DefaultTimezone` で読み、日付だけの `until` はその日の終わりまで。一覧の `range` に使った範囲（UTC）が出る |
 | 呼んだ人・IP・User-Agent | サインイン前の失敗（パスワード違い）も残る |
 | エンドポイント ID・メソッド・パス（クエリつき）・サイト | 本体・MtbPro・他のプラグインの全エンドポイント |
-| 送ったパラメータ | **秘密（password・token・session など）は `[redacted]`**。長い値は先頭だけ残し、元の長さと SHA-256 を添える |
+| 送ったパラメータ | **秘密（password・token・session・authorization など）は `[redacted]`**。JSON の値の中のキー（`user={"password":…}`・一括の行）とクエリ文字列も伏せる。長い値は先頭だけ残し、元の長さと SHA-256 を添える |
 | 送ったファイル | 名前・大きさ・SHA-256（中身は残さない） |
 | 結果 | HTTP ステータス・エラー文・結果のリソース（`entry:42`）・かかった時間 |
 | 作業の説明 | mtb の `--audit-note` / `MTB_AUDIT_NOTE`（`X-MTB-Audit-Note` ヘッダ） |

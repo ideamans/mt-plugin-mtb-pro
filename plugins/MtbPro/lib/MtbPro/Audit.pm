@@ -26,8 +26,9 @@ use Time::HiRes ();
 
 my %WRITE = map { $_ => 1 } qw(POST PUT DELETE PATCH);
 
-# 値を伏せるパラメータ名。サインインのパスワード、トークン、セッション。
-my $SECRET = qr/pass(?:word|wd)?|secret|token|session|credential|api_?key/i;
+# 値を伏せるパラメータ名。サインインのパスワード、トークン、セッション、認証のヘッダを本文で送ったもの。
+# JSON の値（user={"password":…} や users=[{"password":…}]）の中のキーにも効かせる。
+my $SECRET = qr/pass(?:word|wd)?|secret|token|session|credential|api_?key|authorization/i;
 
 # 監査ログに入れても意味のない、Data API の制御用パラメータ。
 my %NOISE = map { $_ => 1 } qw(__method suppressResponseCodes);
@@ -114,6 +115,8 @@ sub _path {
     $path = "/$path" unless $path =~ m{\A/};
     my @query;
     if ( my $qs = $ENV{QUERY_STRING} || ( $app->{query} && eval { $app->{query}->env->{QUERY_STRING} } ) ) {
+        # 名前が秘密に当たる値は伏せる（?accessToken=… のような送り方もありうる）
+        $qs = join '&', map { my ( $k, $v ) = split /=/, $_, 2; defined $v && $k =~ $SECRET ? "$k=[redacted]" : $_ } split /&/, $qs;
         push @query, $qs;
     }
     substr( $path . ( @query ? '?' . join( '&', @query ) : '' ), 0, 2000 );
@@ -140,11 +143,36 @@ sub _params {
                 push @out, '[redacted]';
                 next;
             }
-            push @out, _truncate( defined $v ? "$v" : '', $limit );
+            push @out, _truncate( _redact_json( defined $v ? "$v" : '' ), $limit );
         }
         $params{$name} = @out == 1 ? $out[0] : \@out;
     }
     ( \%params, \@files );
+}
+
+# JSON に読める値は、中のキーで秘密を伏せて書き直す（読めなければそのまま）
+sub _redact_json {
+    my ($v) = @_;
+    return $v unless $v =~ /\A\s*[\[{]/;
+    my $data = eval { MT::Util::from_json($v) };
+    return $v unless ref $data;
+    my $hit = _walk($data);
+    $hit ? MT::Util::to_json( $data, { canonical => 1 } ) : $v;
+}
+
+sub _walk {
+    my ($d) = @_;
+    my $hit = 0;
+    if ( ref $d eq 'HASH' ) {
+        for my $k ( keys %$d ) {
+            if ( $k =~ $SECRET && defined $d->{$k} && !ref $d->{$k} ) { $d->{$k} = '[redacted]'; $hit = 1; }
+            else { $hit = 1 if _walk( $d->{$k} ); }
+        }
+    }
+    elsif ( ref $d eq 'ARRAY' ) {
+        _walk($_) and $hit = 1 for @$d;
+    }
+    $hit;
 }
 
 sub _file_info {

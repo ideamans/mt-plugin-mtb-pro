@@ -88,6 +88,30 @@ test_data_api(
                 like( $row->result_ref, qr/^entry:\d+$/, '作られたリソース' );
             },
         },
+        {   note         => 'JSON の値の中のパスワードも伏せる（利用者の作成・一括の取り込み）',
+            path         => '/v7/users',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { user => { name => 'audit_nested', displayName => 'N', email => 'n@example.com', password => 'Plain-Secret-123' } },
+            complete     => sub {
+                my $row = last_row('create_user');
+                unlike( $row->params, qr/Plain-Secret-123/, '入れ子のパスワードが平文で残らない' );
+                is( json( json( $row->params )->{user} )->{password}, '[redacted]', '伏せ字になる' );
+                is( json( json( $row->params )->{user} )->{name}, 'audit_nested', 'ほかの値は残る' );
+            },
+        },
+        {   note         => '配列の中も、認証のヘッダを本文で送ったものも伏せる',
+            path         => '/v7/sites/:site_id/entries',
+            method       => 'POST',
+            site         => $blog,
+            is_superuser => 1,
+            params       => { entry => { title => 'arr' }, rows => '[{"name":"a","password":"Row-Secret-1"}]', 'X-MT-Authorization' => 'MTAuth accessToken=abc' },
+            complete     => sub {
+                my $row = last_row('create_entry');
+                unlike( $row->params, qr/Row-Secret-1/, '配列の中のパスワード' );
+                unlike( $row->params, qr/accessToken=abc/, 'X-MT-Authorization' );
+            },
+        },
         {   note         => 'ファイルは名前・大きさ・SHA-256 だけ',
             path         => '/v7/sites/:site_id/assets/upload',
             method       => 'POST',

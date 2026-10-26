@@ -165,6 +165,44 @@ my %SPECS = (
     ),
 );
 
+my $mta_note = 'Needs Enterprise.pack (Movable Type Advanced); without it the answer is 409.';
+$SPECS{get_directory} = _spec(
+    tags        => ['Users'],
+    summary     => 'Check the user directory setup (Movable Type Advanced, LDAP)',
+    description => 'How users are managed (Movable Type or LDAP), whether bulk import/export or synchronization can be used, and checks for the settings that make synchronization silently do nothing: administrators not linked to LDAP, LDAPUserSyncAttributes empty, LDAPGroupFilter empty. Works on any Movable Type (enterprise is false without Enterprise.pack). With test=true it also searches LDAP and counts users and groups, changing nothing.',
+    permissions => '- system administrator',
+    parameters  => [ { name => 'test', in => 'query', schema => { type => 'boolean' }, description => 'Also connect to LDAP and count users and groups.' } ],
+);
+$SPECS{synchronize_directory} = _spec(
+    tags        => ['Users'],
+    summary     => 'Synchronize users and groups with LDAP and report what changed',
+    description => "Runs the same synchronization as POST /users/synchronize and /groups/synchronize, and compares before and after: users and groups created, changed (with old and new values) and removed, and the warnings and errors Movable Type wrote only to its log. status is failed when anything failed, even where Movable Type itself would answer success. Needs AuthenticationModule LDAP and ExternalUserManagement 1 (409 otherwise). $mta_note",
+    permissions => '- system administrator',
+    body        => _form(
+        users  => { type => 'boolean', description => 'Synchronize users (default true).' },
+        groups => { type => 'boolean', description => 'Synchronize groups (default true when ExternalGroupManagement is on).' },
+    ),
+);
+$SPECS{export_users_bulk} = _spec(
+    tags        => ['Users'],
+    summary     => 'Export users as rows for bulk import',
+    description => 'Every user as an update row (command, name, newName, displayName, email, language) in UTF-8: JSON items, or CSV in csv with output=csv. The core GET /users/export returns Shift_JIS on Japanese installations; this does not. Works on any Movable Type.',
+    permissions => '- system administrator',
+    parameters  => [ { name => 'output', in => 'query', schema => { type => 'string', enum => [ 'json', 'csv' ] }, description => 'json (default) or csv.' } ],
+);
+$SPECS{import_users_bulk} = _spec(
+    tags        => ['Users'],
+    summary     => 'Register, update and delete users in bulk, with a result for each row',
+    description => "Give rows as users (JSON array of {command: register|update|delete, name, ...}) or file (CSV in any encoding; the header line of an export is skipped). Missing columns are filled (register needs 13 in the core format). Each row is checked first (existing names, missing users, initial passwords) and the result says which rows were applied. validateOnly checks without writing. Refused under external user management (use POST /directory/synchronize). $mta_note",
+    permissions => '- system administrator',
+    body        => _multipart(
+        users        => { type => 'string',  description => 'JSON array of rows. register: name, displayName, email, language, password. update: name, newName, displayName, email, language. delete: name.' },
+        file         => { type => 'string',  format => 'binary', description => 'CSV file instead of users.' },
+        encoding     => { type => 'string',  description => 'Encoding of file (default guess).' },
+        validateOnly => { type => 'boolean', description => 'Check the rows without writing.' },
+    ),
+);
+
 $SPECS{list_audit_logs} = _spec(
     tags        => ['AuditLogs'],
     summary     => 'Retrieve the Data API audit log',
