@@ -233,6 +233,13 @@ $SPECS{get_audit_log} = _spec(
     permissions => '- system administrator',
 );
 
+$SPECS{get_endpoint_policy} = _spec(
+    tags        => ['MtbPro'],
+    summary     => 'Retrieve which MtbPro endpoints are open',
+    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, always) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
+    permissions => '- any signed-in user',
+);
+
 # config.yaml の openapi_handler から呼ばれる。spec_<エンドポイントID>。
 for my $id ( keys %SPECS ) {
     no strict 'refs';

@@ -20,6 +20,7 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | LDAP と同期し、変わったものを返す | `POST /directory/synchronize` | システム管理者・**Movable Type Advanced** |
 | 利用者を行で書き出す（UTF-8） | `GET /users/bulk`（`output=csv` で CSV） | システム管理者 |
 | 利用者を一括で登録・更新・削除（行ごとの結果） | `POST /users/bulk`（`users` の JSON か `file` の CSV、`validateOnly`） | システム管理者・**Movable Type Advanced** |
+| どのエンドポイントが開いているか | `GET /endpointPolicy` | サインインしている人 |
 
 **Movable Type Advanced の4本**は Enterprise.pack の処理（`MT::Auth->synchronize_author` / `synchronize_group`、
 `MT::Enterprise::BulkCreation`）をそのまま呼び、本体のエンドポイントの扱いにくいところを埋める
@@ -56,6 +57,22 @@ mtb audit-logs list --since 2026-10-01 --failed true
 mtb audit-logs list --user-name writer --endpoint update_entry --all
 mtb audit-logs list --note 移行
 ```
+
+## 運用時にエンドポイントを閉じる（プラグインの設定）
+
+**システム > プラグイン > MtbPro > 設定**で、上のエンドポイントのどれを開けておくかを選べます。
+サイトを構築するあいだは全部を開け、運用に入ったら危ないものを閉じる、という使い方のためのものです。
+
+- 「すべて許可する（構築時）」が既定。「チェックしたものだけ許可する（運用時）」に切り替えると、チェックしたものだけが動く
+- 危なさの順に4段で並ぶ: 読み取り／コンテンツの編集／サーバのファイル／権限と利用者。
+  「おすすめをチェック」で読み取りとコンテンツの編集だけにチェックが付く
+- 閉じたものを呼ぶと **403**（`This endpoint (…) is turned off in the MtbPro plugin settings`）。呼んだ跡は監査ログに残る
+- **Data API から開け閉めする口は無い**（わざと）。API の鍵を持つエージェントが自分で開けられないように
+- 監査ログを読む2本と `GET /endpointPolicy` は閉じられない
+- 設定画面の「初期化」は設定を消すので、**すべて許可（構築時）に戻る**
+- 許可は「挙げたものだけ」で持つので、**一度絞ったあとに版を上げて増えたエンドポイントは閉じたまま**
+- 絞れるのは MtbPro のエンドポイントだけ。MT 本体の Data API は MT のロールで絞る
+  （本体の `pre_run_data_api` は実行を止められないため、本体のものはこのプラグインでは止められない）
 
 ## 設定（mt-config.cgi）
 

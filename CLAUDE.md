@@ -1,7 +1,7 @@
 # CLAUDE.md — mt-plugin-mtb-pro
 
 Movable Type の Data API に「管理画面でしかできなかった操作」のエンドポイント（16本）と、
-**Data API の監査ログ**（記録＋読む2本）、**Movable Type Advanced の利用者の一括処理と LDAP**（4本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
+**Data API の監査ログ**（記録＋読む2本）、**Movable Type Advanced の利用者の一括処理と LDAP**（4本）、**運用時にエンドポイントを閉じる設定**（読む1本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
 **商用パッケージ**（mtb 本体は OSS）。ライセンス表記を MIT に戻さないこと。
 
 **CLI 側は別リポジトリの mtb 拡張** `../mtb-plugin-pro`。2つで1組なので、
@@ -19,6 +19,7 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 | ファイル | 中身 |
 | --- | --- |
 | `config.yaml` | エンドポイント・コールバック・定期タスク・テーブルの登録と設定（`MtbProAllowFileUpload` `MtbProFileExtensions` `MtbProAudit*`） |
+| `lib/MtbPro/Policy.pm` | **全エンドポイントの関所**（handler はすべて `Policy::run`、本来のハンドラは `mtbpro_handler`）・危なさの段・プラグインの設定画面・`GET /endpointPolicy` |
 | `lib/MtbPro/Util.pm` | 共通部品。**ファイルを書く系の守り（4つ）はここに集めてある** |
 | `lib/MtbPro/OpenAPI.pm` | 全エンドポイントの OpenAPI 定義（表1つ。`spec_<ID>` を生やす） |
 | `lib/MtbPro/DataAPI/Author.pm` | 作成者 |
@@ -34,6 +35,11 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 
 ## 守ること
 
+- **エンドポイントを足したら、config.yaml では `handler: '$MtbPro::MtbPro::Policy::run'` と
+  `mtbpro_handler:`（本来のハンドラ）の2行で書き、`Policy.pm` の `@GROUPS` のどれかの段に入れる。**
+  入れ忘れると運用時に閉じたまま開けられない（`t/80_policy.t` が落ちる）。段は危なさで選ぶ。
+  本体の `pre_run_data_api` は戻り値を見ないので、コールバックでは止められない
+- **開け閉めの設定を変える口を Data API に作らない**（エージェントが自分で開けられてしまう）
 - **新しく足すのは「管理画面でできて Data API でできない」ものだけ。** 判断の基準は
   mtb と同じ「サイトを1つ作り切れるか」。復元のような重くて戻せない操作は入れない
 - **ファイルを書く系は `require_file_upload` を通す**（システム管理者＋設定）。パスは

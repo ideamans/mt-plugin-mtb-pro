@@ -20,7 +20,7 @@ for my $module (qw(
     MtbPro::Util MtbPro::OpenAPI MtbPro::Audit MtbPro::AuditLog
     MtbPro::DataAPI::Author MtbPro::DataAPI::Theme MtbPro::DataAPI::BlockEditor
     MtbPro::DataAPI::Access MtbPro::DataAPI::File MtbPro::DataAPI::AuditLog
-    MtbPro::DataAPI::Directory MtbPro::DataAPI::UserBulk
+    MtbPro::DataAPI::Directory MtbPro::DataAPI::UserBulk MtbPro::Policy
     ))
 {
     use_ok($module);
@@ -29,9 +29,9 @@ for my $module (qw(
 ok( MT->component('MtbPro'), 'MtbPro はプラグインとして登録されている' );
 ok( MT->model('mtbpro_audit'), '監査ログのモデルがある' );
 
-# 22 本のエンドポイントが登録され、それぞれ OpenAPI の定義を返すこと
+# 23 本のエンドポイントが登録され、それぞれ OpenAPI の定義を返すこと
 my @endpoints = @{ MT->component('MtbPro')->registry( 'applications', 'data_api', 'endpoints' ) || [] };
-is( scalar @endpoints, 22, "MtbPro のエンドポイントは 22 本" );
+is( scalar @endpoints, 23, "MtbPro のエンドポイントは 23 本" );
 for my $ep (@endpoints) {
     my ($sub) = $ep->{openapi_handler} =~ /::(spec_\w+)$/;
     ok( MtbPro::OpenAPI->can($sub), "$ep->{id} の OpenAPI 定義がある" );
