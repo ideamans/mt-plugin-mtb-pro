@@ -69,8 +69,9 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 **断る側**（権限・有効化・不正な値）のケースも書く。CI（`.github/workflows/test.yml`）も同じ `make test`。
 
 **Enterprise.pack（Movable Type Advanced）が要る動きは、ここのテストでは確かめられない**（テストの MT は GitHub 版で
-Enterprise.pack が無い。`t/70_directory.t` は断り方と、どの MT でも動く部分だけ）。MTA は `../mt-launcher` で手元に立て、
-拡張側の `make e2e-mta` で確かめる。MT 側のコードは `MTBPRO_DIR` でマウントされるので、直したら `docker compose restart mt`。
+Enterprise.pack が無い。`t/70_directory.t` は断り方と、どの MT でも動く部分だけ）。MTA は `../mt-launcher` で手元に立て
+（`./launcher up mta && ./launcher up mta-ldap --keep`）、拡張側の `make e2e-mta` で確かめる。MT 側のコードは
+`plugins/MtbPro` がそのままマウントされるので、直したら `./launcher up mta`（コンテナを作り直して読み直す）。
 
 テストを書くときの罠（実際に踏んだ）:
 
