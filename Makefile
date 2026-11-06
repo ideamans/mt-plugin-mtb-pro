@@ -52,3 +52,14 @@ test: test-env
 	  -v $(CURDIR)/plugins/MtbPro:/mt/plugins/MtbPro \
 	  -v $(CURDIR)/$(CACHE)/MTBlockEditor/plugins/MTBlockEditor:/mt/plugins/MTBlockEditor \
 	  -w /mt $(TEST_IMAGE) bash -c "prove -lr -PMySQLPool=MT::Test::Env -It/lib $(TESTS)"
+
+# 購入者に渡す zip（dist/MtbPro-<版>.zip）。展開した MtbPro を MT の plugins/ に置く。t/（テスト）は入れない
+VERSION := $(shell sed -n 's/^version: *//p' plugins/MtbPro/config.yaml | head -1)
+.PHONY: dist
+dist:
+	rm -rf dist/MtbPro dist/MtbPro-$(VERSION).zip && mkdir -p dist/MtbPro
+	cp -R plugins/MtbPro/config.yaml plugins/MtbPro/lib dist/MtbPro/
+	cp LICENSE dist/MtbPro/
+	find dist/MtbPro -name .DS_Store -delete
+	cd dist && zip -qr MtbPro-$(VERSION).zip MtbPro
+	@echo dist/MtbPro-$(VERSION).zip
