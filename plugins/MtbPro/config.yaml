@@ -1,7 +1,7 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.4.1
+version: 0.5.0
 description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
@@ -25,10 +25,15 @@ l10n_lexicon:
     "Content": "コンテンツの編集"
     "Changes entries, pages, assets and blocks, with the same permissions as the admin screen.": "記事・ウェブページ・アセット・ブロックを変更します。必要な権限は管理画面と同じです。"
     "Files on the server": "サーバー上のファイル"
-    "Writes and deletes files in themes and under the site path. They also need MtbProAllowFileUpload 1 in mt-config.cgi.": "テーマおよびサイトパス配下のファイルを作成・削除します。mt-config.cgi に MtbProAllowFileUpload 1 の設定も必要です。"
+    "Writes and deletes files in themes and under the site path. File writing must also be turned on (the switch above).": "テーマおよびサイトパス配下のファイルを作成・削除します。上の「ファイルの書き込み」も許可されている必要があります。"
     "Access and users": "アクセス権とユーザー"
     "Migration": "移行"
-    "Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. They also need MtbProAllowObjectSync 1 in mt-config.cgi. Close them when the migration is over.": "記事・カテゴリ・アセット・テンプレートを、指定した ID と日時のまま書き込みます。再構築・リビジョン・コールバックを通りません。mt-config.cgi に MtbProAllowObjectSync 1 の設定も必要です。移行が終わったら禁止してください。"
+    "Switches": "スイッチ"
+    "Important switches. The server administrator can force them in mt-config.cgi (or the environment); a forced switch cannot be changed here. Otherwise a system administrator decides here. Both are off by default and neither can be changed through the Data API.": "重要な機能の ON/OFF です。サーバー管理者が mt-config.cgi（または環境変数）で強制でき、強制されたものはここでは変更できません。強制されていなければ、ここでシステム管理者が決めます。どちらも既定は OFF で、Data API からは変更できません。"
+    "Allow file writing (theme files, site files, asset files)": "ファイルの書き込みを許可する（テーマのファイル・サイトのファイル・アセットのファイル）"
+    "Allow migration writing (objects sync: writes with IDs and dates kept, bypassing publishing)": "移行の書き込みを許可する（objects sync: ID と日時を保ったまま、再構築を通さずに書き込む）"
+    "Fixed by [_1] in mt-config.cgi (or the environment). Ask the server administrator to change it.": "mt-config.cgi（または環境変数）の [_1] で固定されています。変更はサーバー管理者に依頼してください。"
+    "Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. Migration writing must also be turned on (the switch above). Turn it off when the migration is over.": "記事・カテゴリ・アセット・テンプレートを、指定した ID と日時のまま書き込みます。再構築・リビジョン・コールバックを通りません。上の「移行の書き込み」も許可されている必要があります。移行が終わったら禁止してください。"
     "Write objects with their IDs and dates kept, comparing first": "オブジェクトを ID と日時を保ったまま書き込む（先に比較する）"
     "Put the file of an asset in place without changing the asset": "アセットのファイルを所定の場所に置く（アセットは変更しない）"
     "Issues passwords, opens the Data API of a site, and registers, changes or deletes users. The most dangerous group.": "パスワードの発行、サイトの Data API の許可、ユーザーの登録・変更・削除を行います。最も危険な操作です。"
@@ -55,7 +60,7 @@ l10n_lexicon:
     "Register, update and delete users in bulk, with a result for each row": "ユーザーを一括で登録・変更・削除する"
 
 # サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）は、
-# mt-config.cgi に MtbProAllowFileUpload 1 を書いたときだけ動く。
+# ファイルを書く口のスイッチが ON のときだけ動く（mt-config.cgi の MtbProAllowFileUpload か、無ければプラグインの設定画面）。
 config_settings:
   # Data API の監査ログ。書き込み（POST・PUT・DELETE）は既定で全部残す。
   MtbProAuditLog:
@@ -69,14 +74,16 @@ config_settings:
   # 保持する日数（0 なら消さない）。消すのは定期タスク。
   MtbProAuditRetentionDays:
     default: 365
+  # ファイルを書く口・移行の口のスイッチ。書けばインフラの強制（管理画面より優先・管理画面では変えられない）。
+  # 書かなければプラグインの設定画面で決める（既定 OFF）。既定値を置かないこと（置くと「書いた」と区別できない）
   MtbProAllowFileUpload:
-    default: 0
+    type: SCALAR
   MtbProFileExtensions:
     default: js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest
   # ID を変えずにオブジェクトを書き込む口（移行用。sync_objects・restore_asset_file）。
-  # 本体の保存の経路（再構築・リビジョン・コールバック）を通さないので、移行のあいだだけ 1 にする。
+  # 本体の保存の経路（再構築・リビジョン・コールバック）を通さないので、移行のあいだだけ ON にする
   MtbProAllowObjectSync:
-    default: 0
+    type: SCALAR
 
 # どのエンドポイントを開けておくか（システム > プラグイン > MtbPro の設定）。中身は lib/MtbPro/Policy.pm。
 # 全エンドポイントの handler は Policy::run で、本来のハンドラは mtbpro_handler に書く。
@@ -85,6 +92,13 @@ settings:
     default: 0
     scope: system
   allowed_endpoints:
+    scope: system
+  # mt-config.cgi に MtbProAllowFileUpload / MtbProAllowObjectSync が無いときだけ効く
+  allow_file_upload:
+    default: 0
+    scope: system
+  allow_object_sync:
+    default: 0
     scope: system
 system_config_template:
   code: $MtbPro::MtbPro::Policy::config_template

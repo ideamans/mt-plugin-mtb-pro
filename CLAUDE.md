@@ -18,7 +18,7 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 
 | ファイル | 中身 |
 | --- | --- |
-| `config.yaml` | エンドポイント・コールバック・定期タスク・テーブルの登録と設定（`MtbProAllowFileUpload` `MtbProFileExtensions` `MtbProAudit*`） |
+| `config.yaml` | エンドポイント・コールバック・定期タスク・テーブルの登録と設定（`MtbProAllowFileUpload` `MtbProAllowObjectSync` `MtbProFileExtensions` `MtbProAudit*`） |
 | `lib/MtbPro/Policy.pm` | **全エンドポイントの関所**（handler はすべて `Policy::run`、本来のハンドラは `mtbpro_handler`）・危なさの段・プラグインの設定画面・`GET /endpointPolicy` |
 | `lib/MtbPro/Util.pm` | 共通部品。**ファイルを書く系の守り（4つ）はここに集めてある** |
 | `lib/MtbPro/OpenAPI.pm` | 全エンドポイントの OpenAPI 定義（表1つ。`spec_<ID>` を生やす） |
@@ -41,12 +41,17 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
   入れ忘れると運用時に閉じたまま開けられない（`t/80_policy.t` が落ちる）。段は危なさで選ぶ。
   本体の `pre_run_data_api` は戻り値を見ないので、コールバックでは止められない
 - **開け閉めの設定を変える口を Data API に作らない**（エージェントが自分で開けられてしまう）
+- **重要な ON/OFF スイッチは2段**（2026-11-21 の方針）。インフラが mt-config.cgi か環境変数に書けばその値で固定
+  （管理画面では変えられない）、書かなければシステム管理者が管理画面で決める（既定 OFF）。**インフラの強制が優先**。
+  実装は `Util.pm` の `%SWITCHES`・`switch_state`・`require_switch`。スイッチを足すときもこの形にし、`config_settings` に
+  **`default` を置かない**（置くと「インフラが書いた」と区別できない）。強制中の画面は disabled（送られない）なので、
+  システム管理者の値を hidden で持ち回る（無いと、強制中に保存しただけで管理者の ON が消える。dev の画面で実際に起きた）
 - **新しく足すのは「管理画面でできて Data API でできない」ものだけ。** 判断の基準は
   mtb と同じ「サイトを1つ作り切れるか」。復元のような重くて戻せない操作は入れない。
   **例外は移行の段（`migration`）だけ**（2026-11-21 に利用者の判断で足した。旧環境の差分を ID と日時を保ったまま
-  本番へ足す移行は、管理画面でも Data API でもできないため）。この段は `MtbProAllowObjectSync 1` が無いと動かず、
+  本番へ足す移行は、管理画面でも Data API でもできないため）。この段は移行のスイッチが ON でないと動かず、
   比べてから書き、消さない。ほかの段にこの種の口を足さない
-- **ファイルを書く系は `require_file_upload` を通す**（システム管理者＋設定）。パスは
+- **ファイルを書く系は `require_file_upload` を通す**（システム管理者＋ファイルの書き込みのスイッチ）。パスは
   `safe_relative_dir` / `safe_file_name`、拡張子は `deny_executable` か `allowed_extension`。
   1つでも飛ばすと、公開された Data API からサーバにファイルを置けてしまう
 - **保存は本体と同じ経路**（`save_object`、`build_post_save_sub`）。`->save` を直接呼ぶと

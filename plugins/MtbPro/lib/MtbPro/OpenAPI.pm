@@ -40,7 +40,7 @@ my $author_body = _form(
     authorName => { type => 'string',  description => 'Sign-in name of the new author. Use instead of authorId.' },
 );
 
-my $upload_note = 'Writes a file on the server. Needs "MtbProAllowFileUpload 1" in mt-config.cgi.';
+my $upload_note = 'Writes a file on the server. File writing must be turned on: by "MtbProAllowFileUpload 1" in mt-config.cgi (or the environment), or, when mt-config.cgi does not set it, by a system administrator in the plugin settings. Off by default.';
 
 my %SPECS = (
     update_entry_author => _spec(
@@ -236,11 +236,11 @@ $SPECS{get_audit_log} = _spec(
 $SPECS{get_endpoint_policy} = _spec(
     tags        => ['MtbPro'],
     summary     => 'Retrieve which MtbPro endpoints are open',
-    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, migration, always) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
+    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, migration, always), and the two switches (fileUpload, objectSync; switches[].forcedBy is config when mt-config.cgi or the environment forces it) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
     permissions => '- any signed-in user',
 );
 
-my $sync_note = 'For migrations only: needs "MtbProAllowObjectSync 1" in mt-config.cgi. Objects are saved directly, so nothing is republished, no revision is kept and the save callbacks of the admin screen do not run (republish afterwards).';
+my $sync_note = 'For migrations only: migration writing must be turned on, by "MtbProAllowObjectSync 1" in mt-config.cgi (or the environment) or, when mt-config.cgi does not set it, by a system administrator in the plugin settings. Off by default. Objects are saved directly, so nothing is republished, no revision is kept and the save callbacks of the admin screen do not run (republish afterwards).';
 $SPECS{sync_objects} = _spec(
     tags        => ['MtbPro'],
     summary     => 'Write objects with their IDs and dates kept, comparing first',

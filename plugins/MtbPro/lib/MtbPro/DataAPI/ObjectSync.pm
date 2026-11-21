@@ -10,7 +10,8 @@ package MtbPro::DataAPI::ObjectSync;
 # このプラグインのほかのエンドポイントと違い、**本体と同じ保存の経路を通さない**（->save を直接呼ぶ）。
 # 再構築・公開キュー・リビジョン・cms_post_save などのコールバックを通さないのが目的（移行の途中で
 # 公開や外部への同期が走らないようにする。再構築は書き終えてから別にする）。だから既定では動かず、
-# mt-config.cgi の MtbProAllowObjectSync 1 とシステム管理者が揃ったときだけ動く。
+# 移行のスイッチ（mt-config.cgi の MtbProAllowObjectSync か、無ければプラグインの設定画面。既定 OFF）が ON で、
+# システム管理者のときだけ動く。
 #
 # 比べてから書く。何度流しても同じ結果になる（同じなら書かない。書くのは違う項目だけ）:
 #   - 書く側（source）と、ここ（target）の値を項目ごとに比べる。改行・制御文字・連続する空白の違いは同じとみなす
@@ -60,14 +61,7 @@ my %CLEARABLE = (
     template => [qw(text)],
 );
 
-sub require_object_sync {
-    my ($app) = @_;
-    require_superuser($app) or return;
-    return 1 if MT->config->MtbProAllowObjectSync;
-    $app->error(
-        'Object sync is disabled. Add "MtbProAllowObjectSync 1" to mt-config.cgi to enable it (only while migrating).',
-        403 );
-}
+sub require_object_sync { MtbPro::Util::require_switch( $_[0], 'object_sync' ) }
 
 # POST /objects/sync
 sub sync_objects {

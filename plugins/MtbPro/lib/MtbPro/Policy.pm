@@ -19,6 +19,7 @@ package MtbPro::Policy;
 
 use strict;
 use warnings;
+use MtbPro::Util ();
 
 use MT::Util ();
 
@@ -40,7 +41,7 @@ our @GROUPS = (
     },
     {   id        => 'files',
         label     => 'Files on the server',
-        note      => 'Writes and deletes files in themes and under the site path. They also need MtbProAllowFileUpload 1 in mt-config.cgi.',
+        note      => 'Writes and deletes files in themes and under the site path. File writing must also be turned on (the switch above).',
         endpoints => [qw(upload_theme_file upload_site_file delete_site_file)],
     },
     {   id        => 'access',
@@ -50,7 +51,7 @@ our @GROUPS = (
     },
     {   id        => 'migration',
         label     => 'Migration',
-        note      => 'Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. They also need MtbProAllowObjectSync 1 in mt-config.cgi. Close them when the migration is over.',
+        note      => 'Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. Migration writing must also be turned on (the switch above). Turn it off when the migration is over.',
         endpoints => [qw(sync_objects restore_asset_file)],
     },
 );
@@ -123,7 +124,19 @@ sub get_endpoint_policy {
     }
     push @items, map { +{ id => $_, group => 'always', allowed => \1 } } sort keys %ALWAYS;
     +{  restricted   => $restricted ? \1 : \0,
-        fileUpload   => MT->config->MtbProAllowFileUpload ? \1 : \0,
+        fileUpload   => MtbPro::Util::switch_state('file_upload')->{enabled} ? \1 : \0,
+        objectSync   => MtbPro::Util::switch_state('object_sync')->{enabled} ? \1 : \0,
+        # どこで決まっているか（forcedBy: config ならインフラが mt-config.cgi か環境変数で強制。null なら管理画面の設定）
+        switches     => [
+            map {
+                my $st = MtbPro::Util::switch_state($_);
+                +{  id        => $_,
+                    directive => $MtbPro::Util::SWITCHES{$_}{directive},
+                    enabled   => $st->{enabled} ? \1 : \0,
+                    forcedBy  => $st->{forcedBy},
+                };
+            } qw(file_upload object_sync)
+        ],
         groups       => [ map { +{ id => $_->{id}, label => $_->{label}, note => $_->{note}, recommended => $rec{ $_->{id} } ? \1 : \0 } } @GROUPS ],
         totalResults => scalar @items,
         items        => \@items,
@@ -141,7 +154,28 @@ sub config_template {
 
     require MtbPro::OpenAPI;
     my $h = sub { MT::Util::encode_html( $_[0] ) };
-    my $out = <<HTML;
+    require MtbPro::Util;
+    my $out = qq{<h4 class="mt-1 mb-1"><__trans phrase="Switches"></h4>\n<p class="text-muted"><__trans phrase="Important switches. The server administrator can force them in mt-config.cgi (or the environment); a forced switch cannot be changed here. Otherwise a system administrator decides here. Both are off by default and neither can be changed through the Data API."></p>\n<div class="form-group">\n};
+    my %switch_label = (
+        file_upload => 'Allow file writing (theme files, site files, asset files)',
+        object_sync => 'Allow migration writing (objects sync: writes with IDs and dates kept, bypassing publishing)',
+    );
+    for my $name (qw(file_upload object_sync)) {
+        my $sw = $MtbPro::Util::SWITCHES{$name};
+        my $st = MtbPro::Util::switch_state($name);
+        my $forced = $st->{forcedBy} ? 1 : 0;
+        # 強制されているときは disabled（送られない）。システム管理者の値は hidden で持ち回り、保存しても消さない
+        # （強制は上書きであって消去ではない。強制が外れたら、システム管理者が決めていた値に戻る）
+        my $admin_value = ( ( $plugin->get_config_hash('system') || {} )->{ $sw->{setting} } ) ? 1 : 0;
+        $out .= qq{<input type="hidden" name="$sw->{setting}" value="1">\n} if $forced && $admin_value;
+        $out .= sprintf
+            qq{<div class="form-check"><input type="checkbox" class="form-check-input" id="mtbpro-sw-%s" name="%s" value="1"%s%s><label class="form-check-label" style="font-weight:normal" for="mtbpro-sw-%s"><__trans phrase="%s"> <code>%s</code></label>%s</div>\n},
+            $name, $sw->{setting}, $st->{enabled} ? ' checked="checked"' : '', $forced ? ' disabled="disabled"' : '',
+            $name, $switch_label{$name}, $sw->{directive},
+            $forced ? qq{<div class="text-muted small"><__trans phrase="Fixed by [_1] in mt-config.cgi (or the environment). Ask the server administrator to change it." params="$sw->{directive}"></div>} : '';
+    }
+    $out .= "</div>\n";
+    $out .= <<HTML;
 <p><__trans phrase="Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API."></p>
 <div class="form-group">
   <div class="form-check">

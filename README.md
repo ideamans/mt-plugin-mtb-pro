@@ -8,21 +8,21 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | --- | --- | --- |
 | 記事の作成者を変える | `PUT /sites/:site_id/entries/:entry_id/author` | edit_all_posts（新しい作成者に create_post） |
 | ウェブページの作成者を変える | `PUT /sites/:site_id/pages/:page_id/author` | edit_all_pages（新しい作成者に create_new_page） |
-| テーマにファイルを置く | `POST /themes/:theme_id/files/upload` | システム管理者＋`MtbProAllowFileUpload` |
+| テーマにファイルを置く | `POST /themes/:theme_id/files/upload` | システム管理者＋ファイルの書き込みのスイッチ |
 | テーマ書き出しの設定 | `GET` / `PUT /sites/:site_id/themeExportSettings` | テーマの書き出し |
 | カスタムブロック | `GET` / `POST /sites/:site_id/blockEditor/blocks`、`GET` / `PUT` / `DELETE …/blocks/:block_id` | edit_be_blocks（テンプレートの編集） |
 | Webサービスパスワードの発行 | `POST /users/:user_id/apiPassword/issue` | 本人（`me`）か edit_other_profile |
 | サイトの Data API の許可 | `GET` / `PUT /sites/:site_id/dataApi` | システム管理者 |
 | アセットの差し替え | `POST /sites/:site_id/assets/:asset_id/replace` | edit_assets |
-| サイトにファイルを置く・消す | `POST /sites/:site_id/files/upload`、`DELETE /sites/:site_id/files?path=` | システム管理者＋`MtbProAllowFileUpload` |
+| サイトにファイルを置く・消す | `POST /sites/:site_id/files/upload`、`DELETE /sites/:site_id/files?path=` | システム管理者＋ファイルの書き込みのスイッチ |
 | 監査ログを読む | `GET /auditLogs`、`GET /auditLogs/:audit_log_id` | システム管理者 |
 | 利用者の管理の診断（Enterprise.pack・LDAP の設定の落とし穴） | `GET /directory`（`test=1` で LDAP を実際に引く） | システム管理者 |
 | LDAP と同期し、変わったものを返す | `POST /directory/synchronize` | システム管理者・**Movable Type Advanced** |
 | 利用者を行で書き出す（UTF-8） | `GET /users/bulk`（`output=csv` で CSV） | システム管理者 |
 | 利用者を一括で登録・更新・削除（行ごとの結果） | `POST /users/bulk`（`users` の JSON か `file` の CSV、`validateOnly`） | システム管理者・**Movable Type Advanced** |
 | どのエンドポイントが開いているか | `GET /endpointPolicy` | サインインしている人 |
-| **移行**: ID・作成日・更新日・作成者を保ったまま書き込む（比べてから書く。消さない） | `POST /objects/sync` | システム管理者＋`MtbProAllowObjectSync` |
-| **移行**: アセットのファイルを所定の場所に置く（アセットは保存しない） | `POST /sites/:site_id/assets/:asset_id/restoreFile` | システム管理者＋`MtbProAllowObjectSync`＋`MtbProAllowFileUpload` |
+| **移行**: ID・作成日・更新日・作成者を保ったまま書き込む（比べてから書く。消さない） | `POST /objects/sync` | システム管理者＋移行のスイッチ |
+| **移行**: アセットのファイルを所定の場所に置く（アセットは保存しない） | `POST /sites/:site_id/assets/:asset_id/restoreFile` | システム管理者＋移行のスイッチ＋ファイルの書き込みのスイッチ |
 
 **Movable Type Advanced の4本**は Enterprise.pack の処理（`MT::Auth->synchronize_author` / `synchronize_group`、
 `MT::Enterprise::BulkCreation`）をそのまま呼び、本体のエンドポイントの扱いにくいところを埋める
@@ -76,13 +76,29 @@ mtb audit-logs list --note 移行
 - 制限できるのは MtbPro のエンドポイントのみ。本体の `pre_run_data_api` は実行を中断できないため、MT 本体のエンドポイントはこのプラグインでは禁止できない。
   MT 本体の Data API は MT のロールで制限する
 
+## スイッチ（ファイルの書き込み・移行の書き込み）
+
+危ない機能の ON/OFF は**2段**で決めます。**インフラの強制が優先**します。
+
+| 段 | どこで | 効き方 |
+| --- | --- | --- |
+| インフラ（サーバの管理者） | `mt-config.cgi` の `MtbProAllowFileUpload` / `MtbProAllowObjectSync`、または環境変数 `MT_CONFIG_MTBPROALLOWFILEUPLOAD` など | 書いてあればその値で固定。管理画面では変えられない（「mt-config.cgi で固定」と出る） |
+| システム管理者 | システム > プラグイン > MtbPro > 設定 の「スイッチ」 | インフラが書いていないときだけ効く。既定は OFF |
+
+- どちらも Data API からは変えられない（エージェントが自分で開けられないように）。今の状態は `GET /endpointPolicy` の
+  `switches`（`forcedBy: config` ならインフラの強制）で読める
+- MT クラウドのように mt-config.cgi を触れない環境でも、システム管理者が管理画面で開け閉めできる
+- **強制は上書きであって消去ではない。** 強制されているあいだに設定画面で保存しても、システム管理者の値は残る。
+  強制が外れたら、システム管理者が決めていた値に戻る
+- 0.4 までは mt-config.cgi だけだった。**0.5 で `MtbProAllowFileUpload 0` のように書いてあった環境はそのまま固定される**
+
 ## 設定（mt-config.cgi）
 
 | 設定 | 既定 | 意味 |
 | --- | --- | --- |
-| `MtbProAllowFileUpload` | `0` | `1` で、サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）を有効にする |
+| `MtbProAllowFileUpload` | （無し） | ファイルの書き込みのスイッチを**インフラ側で固定**する（`1` で ON・`0` で OFF）。書かなければ管理画面で決める（下の「スイッチ」） |
 | `MtbProFileExtensions` | `js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest` | サイトのファイルとして置ける拡張子 |
-| `MtbProAllowObjectSync` | `0` | `1` で、移行の2本（`objects/sync`・`restoreFile`）を有効にする。移行のあいだだけ |
+| `MtbProAllowObjectSync` | （無し） | 移行のスイッチ（`objects/sync`・`restoreFile`）をインフラ側で固定する。書かなければ管理画面で決める |
 | `MtbProAuditLog` | `1` | Data API の監査ログを取る（`0` で止める） |
 | `MtbProAuditReads` | `0` | 読み取り（GET）も残す。件数が桁違いに増える |
 | `MtbProAuditValueLimit` | `2000` | 1つの値を残す長さの上限（文字数） |
@@ -102,7 +118,7 @@ mtb audit-logs list --note 移行
   書いたときの更新日時を覚えておく（`mt_plugindata` の `objsync:<種類>:<ID>`）ので、流し直しても自分の書き込みを「この MT での変更」と取り違えない。
   カスタムフィールドは送らなければ空にする（バックアップは空の値を書き出さない）。
   `commit` を付けないと下見だけ。**本体の保存の経路を通らない**（再構築・リビジョン・コールバックが走らない。
-  書き終えたら再構築する）。移行が終わったら `MtbProAllowObjectSync` を外し、設定で `migration` の段を閉じる
+  書き終えたら再構築する）。移行が終わったら移行のスイッチを OFF にし、設定で `migration` の段を閉じる
 
 - **作成者**: `authorId` か `authorName`（サインイン名）のどちらか一方。保存と再構築は本体の
   記事更新と同じ経路（コールバック・リビジョン・公開中なら再構築）。同じ作成者なら何もしない

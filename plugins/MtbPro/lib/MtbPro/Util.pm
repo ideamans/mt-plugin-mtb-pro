@@ -16,7 +16,7 @@ use MT::FileMgr;
 
 use base 'Exporter';
 our @EXPORT_OK = qw(
-    require_superuser require_file_upload
+    require_superuser require_file_upload require_switch switch_state
     safe_relative_dir safe_file_name deny_executable allowed_extension
     write_upload json_param bool
 );
@@ -35,17 +35,51 @@ sub require_superuser {
     $app->error( 'Only a system administrator can do this.', 403 );
 }
 
-# ファイルを書くエンドポイントは、mt-config.cgi に
-# MtbProAllowFileUpload 1 があるときだけ動く。既定では無効。
-sub require_file_upload {
-    my ($app) = @_;
+# 重要な ON/OFF スイッチは2段で決める（2026-11-21 の方針）:
+#   1. インフラが強制する: mt-config.cgi か環境変数（MT_CONFIG_MTBPROALLOWFILEUPLOAD など）に書いてあれば、その値で固定。
+#      管理画面では変えられない
+#   2. システム管理者が強制する: 書いていなければ、プラグインの設定画面（システム）で決める。既定は OFF
+# どちらも Data API からは変えられない（エージェントが自分で開けられないように）。インフラの強制が優先する。
+our %SWITCHES = (
+    file_upload => {
+        directive => 'MtbProAllowFileUpload',
+        setting   => 'allow_file_upload',
+        label     => 'File upload',
+    },
+    object_sync => {
+        directive => 'MtbProAllowObjectSync',
+        setting   => 'allow_object_sync',
+        label     => 'Object sync',
+    },
+);
+
+# switch_state('file_upload') は { enabled => 0|1, forcedBy => 'config' | undef }。
+sub switch_state {
+    my ($name) = @_;
+    my $s = $SWITCHES{$name} or die "unknown switch: $name";
+    my $v = MT->config->get( $s->{directive} );
+    return { enabled => ( $v ? 1 : 0 ), forcedBy => 'config' } if defined $v && $v ne '';
+    my $p = MT->component('MtbPro');
+    my $cfg = $p ? ( $p->get_config_hash('system') || {} ) : {};
+    { enabled => ( $cfg->{ $s->{setting} } ? 1 : 0 ), forcedBy => undef };
+}
+
+sub require_switch {
+    my ( $app, $name ) = @_;
     require_superuser($app) or return;
-    return 1 if MT->config->MtbProAllowFileUpload;
+    my $st = switch_state($name);
+    return 1 if $st->{enabled};
+    my $s = $SWITCHES{$name};
     $app->error(
-        'File upload is disabled. Add "MtbProAllowFileUpload 1" to mt-config.cgi to enable it.',
+        $st->{forcedBy}
+        ? "$s->{label} is disabled. $s->{directive} in mt-config.cgi (or the environment) turns it off; that is the server administrator's decision and it cannot be changed in the admin screen."
+        : "$s->{label} is disabled. A system administrator can turn it on in the admin screen (System > Plugins > MtbPro > Settings), or the server administrator with \"$s->{directive} 1\" in mt-config.cgi.",
         403
     );
 }
+
+# ファイルを書くエンドポイント（テーマ・サイトのファイル・アセットのファイル）。既定では無効。
+sub require_file_upload { require_switch( $_[0], 'file_upload' ) }
 
 # path パラメータ（送り先のディレクトリ）を検査して、区切りごとの配列で返す。
 # 先頭の / は「起点そのもの」を意味する（アセットの path と同じ書き方）。
