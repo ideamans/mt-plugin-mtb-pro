@@ -17,18 +17,19 @@ BEGIN {
 }
 
 use MT::Test::DataAPI;
-use MtbProTest qw(body_of);
+use MtbProTest qw(body_of open_endpoints);
 use MtbPro::Util;
 use MtbPro::Policy;
 
 $test_env->prepare_fixture('db_data');
+open_endpoints();
 
 my $plugin = MT->component('MtbPro');
 
 # 管理画面の保存と同じ形（チェックが外れていれば来ない）
 sub set_switches {
     my (%param) = @_;
-    $plugin->save_config( \%param, 'system' );
+    $plugin->save_config( { restricted => 0, all_users => 1, %param }, 'system' );
 }
 sub unforce { MT->config->$_(undef) for qw(MtbProAllowFileUpload MtbProAllowObjectSync) }
 

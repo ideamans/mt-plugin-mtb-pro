@@ -18,9 +18,10 @@ use Digest::SHA ();
 use MT::Util ();
 use MT::Test::DataAPI;
 use MT::Test::Permission;
-use MtbProTest qw(user_with body_of);
+use MtbProTest qw(user_with body_of open_endpoints);
 
 $test_env->prepare_fixture('db_data');
+open_endpoints();    # 既定は閉じている（安全側）。管理画面で「すべて許可」にしたのと同じにする
 
 my $blog = MT->model('blog')->load(1);
 my $site = $test_env->path('site');
@@ -405,6 +406,99 @@ test_data_api(
                 is( $it->{file},  'same', 'ファイルも同じ' );
                 ok( !$it->{fileNeeded}, 'もう要らない' );
             },
+        },
+    ]
+);
+
+# ---- ファイルの置き場所になる値は、サイトの外・実行形式を断る（任意のファイルを上書きさせない） ----
+sub asset_at {
+    my ( $id, %v ) = @_;
+    +{ type => 'image', id => $id, values => { blog_id => $blog->id, file_name => 'a.jpg', file_ext => 'jpg', url => '%r/a.jpg',
+            created_on => '20260401000000', modified_on => '20260401000000', file_path => '%r/a.jpg', %v } };
+}
+my @bad_paths = (
+    [ 'mt-config.cgi を指す絶対パス',             asset_at( 91001, file_path => '/mt/mt-config.cgi' ), qr/must start with %r/ ],
+    [ 'サイトの外へ出る ..',                      asset_at( 91002, file_path => '%r/../../mt/plugins/x.jpg' ), qr/must not contain '\.\.'/ ],
+    [ 'file_name は jpg でも実際のパスが .cgi',    asset_at( 91003, file_path => '%r/x.cgi' ), qr/not allowed: x\.cgi/ ],
+    [ '.htaccess',                                asset_at( 91004, file_path => '%r/.htaccess', file_name => '.htaccess' ), qr/not allowed/ ],
+    [ 'テンプレートの出力先がサイトの外',          { type => 'template', id => 91005, values => { blog_id => $blog->id, name => 'x', type => 'index', outfile => '../../x.html', text => 'x' } }, qr/outfile must be relative/ ],
+    [ 'テンプレートの出力先が絶対パス',            { type => 'template', id => 91006, values => { blog_id => $blog->id, name => 'y', type => 'index', outfile => '/etc/x.html', text => 'x' } }, qr/outfile must be relative/ ],
+    [ 'アーカイブマッピングの出力先に ..',          { type => 'templatemap', id => 91007, values => { blog_id => $blog->id, archive_type => 'Individual', template_id => 1, file_template => '../%f' } }, qr/file_template must be relative/ ],
+    [ 'ユーザーは書けない',                        { type => 'author', id => 91008, values => { name => 'x' } }, qr/cannot be synced: author/ ],
+    [ 'プラグインの設定は書けない',                { type => 'plugindata', id => 91009, values => { plugin => 'MtbPro' } }, qr/cannot be synced: plugindata/ ],
+);
+test_data_api(
+    [   map {
+            my ( $note, $obj, $err ) = @$_;
+            +{  note         => "書かない: $note",
+                path         => '/v7/objects/sync',
+                method       => 'POST',
+                is_superuser => 1,
+                params       => { objects => objects($obj), since => $since, commit => 1 },
+                config       => \%on,
+                complete     => sub {
+                    my $it = item( $_[1] );
+                    is( $it->{state}, 'error', 'エラー' );
+                    like( $it->{error}, $err, '理由' );
+                    ok( !MT->model( $obj->{type} eq 'image' ? 'asset' : $obj->{type} eq 'author' ? 'author' : $obj->{type} )
+                            ->load( $obj->{type} eq 'image' ? { id => $obj->{id}, class => '*' } : $obj->{id} ), '作っていない' )
+                        unless $obj->{type} eq 'plugindata';
+                },
+            }
+        } @bad_paths
+    ]
+);
+
+# 出力先に MT のテンプレートタグ（正規表現の \ を含む）を書いたアーカイブマッピングは書ける（実際の移行データにある形）
+test_data_api(
+    [   {   note         => 'file_template のテンプレートタグ（\ を含む）は断らない',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( { type => 'templatemap', id => 91010, values => { blog_id => $blog->id, archive_type => 'Category', template_id => 1,
+                    file_template => '<mt:If test="$x =~ /^(dog|cat)\/.*$/"><$mt:FileTemplate format="%c/%E.html"$></mt:If>' } } ),
+                since => $since,
+            },
+            config   => \%on,
+            complete => sub { is( item( $_[1] )->{state}, 'create', '作る（下見）' ) },
+        },
+    ]
+);
+
+# 本体の経路で作られた、サイトの外を指すアセット（sync を通らない）にもファイルを置かせない
+my $outside = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/o.jpg', file_path => $test_env->path('outside') . '/o.jpg',
+    file_name => 'o.jpg', file_ext => 'jpg', mime_type => 'image/jpeg',
+);
+my $cgi_path = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/p.jpg', file_path => "$site/img/p.cgi",
+    file_name => 'p.jpg', file_ext => 'jpg', mime_type => 'image/jpeg',
+);
+test_data_api(
+    [   {   note         => 'restoreFile: サイトの外を指すアセットには置かない',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $outside,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/outside the site/,
+            complete     => sub { ok( !-e $test_env->path('outside') . '/o.jpg', '書いていない' ) },
+        },
+        {   note         => 'restoreFile: file_name が jpg でも実際のパスが .cgi なら置かない',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $cgi_path,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/not allowed: p\.cgi/,
+            complete     => sub { ok( !-e "$site/img/p.cgi", '書いていない' ) },
         },
     ]
 );

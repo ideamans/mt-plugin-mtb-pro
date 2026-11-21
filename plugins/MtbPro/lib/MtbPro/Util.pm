@@ -16,8 +16,8 @@ use MT::FileMgr;
 
 use base 'Exporter';
 our @EXPORT_OK = qw(
-    require_superuser require_file_upload require_switch switch_state
-    safe_relative_dir safe_file_name deny_executable allowed_extension
+    require_superuser require_file_upload require_switch switch_state allow_all
+    safe_relative_dir safe_file_name deny_executable is_executable allowed_extension
     write_upload json_param bool
 );
 
@@ -53,10 +53,18 @@ our %SWITCHES = (
     },
 );
 
-# switch_state('file_upload') は { enabled => 0|1, forcedBy => 'config' | undef }。
+# MtbProAllowAll（mt-config.cgi か MT_CONFIG_MTBPROALLOWALL）が真なら、MtbPro のすべてを許可する。
+# インフラの強制のいちばん上で、個別のスイッチ・管理画面の設定より優先する。主に AI でのテスト用
+sub allow_all {
+    my $v = MT->config->get('MtbProAllowAll');
+    defined $v && $v ne '' && $v ? 1 : 0;
+}
+
+# switch_state('file_upload') は { enabled => 0|1, forcedBy => 'allowAll' | 'config' | undef }。
 sub switch_state {
     my ($name) = @_;
     my $s = $SWITCHES{$name} or die "unknown switch: $name";
+    return { enabled => 1, forcedBy => 'allowAll' } if allow_all();
     my $v = MT->config->get( $s->{directive} );
     return { enabled => ( $v ? 1 : 0 ), forcedBy => 'config' } if defined $v && $v ne '';
     my $p = MT->component('MtbPro');
@@ -114,6 +122,8 @@ sub _ext {
     return '' unless $name =~ /\.([^.]+)\z/;
     lc $1;
 }
+
+sub is_executable { $EXECUTABLE{ _ext( $_[0] ) } ? 1 : 0 }
 
 sub deny_executable {
     my ( $app, $name ) = @_;

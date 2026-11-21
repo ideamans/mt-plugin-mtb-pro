@@ -17,9 +17,10 @@ BEGIN {
 }
 
 use MT::Test::DataAPI;
-use MtbProTest qw(user_with body_of);
+use MtbProTest qw(user_with body_of open_endpoints);
 
 $test_env->prepare_fixture('db_data');
+open_endpoints();    # 既定は閉じている（安全側）。管理画面で「すべて許可」にしたのと同じにする
 
 my $blog   = MT->model('blog')->load(1);
 my $writer = user_with( 'mtbpro_dir_writer', $blog->id, qw(create_post) );

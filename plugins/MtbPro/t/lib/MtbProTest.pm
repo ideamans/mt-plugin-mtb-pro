@@ -9,7 +9,7 @@ use strict;
 use warnings;
 
 use base 'Exporter';
-our @EXPORT_OK = qw(user_with body_of last_log_message);
+our @EXPORT_OK = qw(user_with body_of last_log_message open_endpoints);
 
 use Test::More ();
 use MT::Test::Permission;
@@ -51,6 +51,12 @@ sub body_of {
 sub last_log_message {
     my $log = MT->model('log')->load( { class => '*' }, { sort => 'id', direction => 'descend', limit => 1 } );
     $log ? $log->message : '';
+}
+
+# open_endpoints() は、管理画面で「すべて許可する（構築時）」「全員に許可する」を選んで保存したのと同じ状態にする。
+# 既定は安全側（どのエンドポイントも閉じている）なので、個々の機能のテストは最初にこれを呼ぶ
+sub open_endpoints {
+    MT->component('MtbPro')->save_config( { restricted => 0, all_users => 1 }, 'system' );
 }
 
 1;

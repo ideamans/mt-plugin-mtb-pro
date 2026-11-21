@@ -1,7 +1,7 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.5.0
+version: 0.6.0
 description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
@@ -14,7 +14,7 @@ object_types:
 l10n_lexicon:
   ja:
     "Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.": "管理画面でのみ可能な操作を Data API のエンドポイントとして追加します（記事の作成者、テーマのファイルとエクスポート設定、カスタムブロック、Webサービスパスワード、サイトの Data API 設定、アセットの差し替え、サイトのファイル）。Movable Type Advanced では、ユーザーの一括インポート・エクスポートと、変更内容を返す LDAP 同期も利用できます。"
-    "Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API.": "Data API で利用できる MtbPro のエンドポイントを選択します。サイトの構築中はすべて許可し、運用開始前に危険な操作を禁止してください。この設定はこの画面でのみ変更でき、Data API からは変更できません。"
+    "Choose which MtbPro endpoints the Data API answers. Nothing is allowed until you choose (safe by default): allow only what you use. You can also allow everything while building the site and narrow it down before it goes into operation. This can only be changed here, not through the Data API.": "Data API で利用できる MtbPro のエンドポイントを選択します。選択するまでは何も許可されません（安全側の既定）。使う機能だけを許可してください。サイトの構築中だけすべて許可し、運用開始前に絞り込むこともできます。この設定はこの画面でのみ変更でき、Data API からは変更できません。"
     "Allow all endpoints (while building)": "すべて許可する（構築時）"
     "Allow only the endpoints checked below (in operation)": "チェックしたエンドポイントのみ許可する（運用時）"
     "Check the recommended (read only and content)": "推奨設定を選択（読み取りとコンテンツ）"
@@ -29,6 +29,12 @@ l10n_lexicon:
     "Access and users": "アクセス権とユーザー"
     "Migration": "移行"
     "Switches": "スイッチ"
+    "Users": "使えるユーザー"
+    "MtbProAllowAll is on in mt-config.cgi (or the environment): everything in MtbPro is allowed, whatever is set on this screen. It is meant for testing; ask the server administrator to remove it for real use.": "mt-config.cgi（または環境変数）で MtbProAllowAll が有効です。この画面の設定に関係なく、MtbPro のすべての機能が許可されています。テスト用の設定なので、実運用では外すようサーバー管理者に依頼してください。"
+    "MtbPro includes dangerous operations. Limit it to the people who build the site. The audit log and the endpoint policy stay readable by everyone who can read them now.": "MtbPro には危険な操作が含まれます。サイトを構築する人だけに限定してください。監査ログとエンドポイントの許可状態は、これまでどおり読めます。"
+    "Allow all users (no limit)": "全員に許可する（限定しない）"
+    "Sign-in names of the users allowed to use MtbPro (one per line)": "MtbPro を使えるユーザーのサインイン名（1行に1人）"
+    "(user not found; this line lets nobody in)": "（ユーザーが見つかりません。この行では誰も許可されません）"
     "Important switches. The server administrator can force them in mt-config.cgi (or the environment); a forced switch cannot be changed here. Otherwise a system administrator decides here. Both are off by default and neither can be changed through the Data API.": "重要な機能の ON/OFF です。サーバー管理者が mt-config.cgi（または環境変数）で強制でき、強制されたものはここでは変更できません。強制されていなければ、ここでシステム管理者が決めます。どちらも既定は OFF で、Data API からは変更できません。"
     "Allow file writing (theme files, site files, asset files)": "ファイルの書き込みを許可する（テーマのファイル・サイトのファイル・アセットのファイル）"
     "Allow migration writing (objects sync: writes with IDs and dates kept, bypassing publishing)": "移行の書き込みを許可する（objects sync: ID と日時を保ったまま、再構築を通さずに書き込む）"
@@ -84,12 +90,17 @@ config_settings:
   # 本体の保存の経路（再構築・リビジョン・コールバック）を通さないので、移行のあいだだけ ON にする
   MtbProAllowObjectSync:
     type: SCALAR
+  # 1 で MtbPro のすべてを許可する（全エンドポイント・2つのスイッチ・ユーザーの絞りを外す）。インフラの強制で、
+  # 管理画面と個別のスイッチより優先する。主に AI でのテスト用（MT_CONFIG_MTBPROALLOWALL=1 で起動する）
+  MtbProAllowAll:
+    type: SCALAR
 
 # どのエンドポイントを開けておくか（システム > プラグイン > MtbPro の設定）。中身は lib/MtbPro/Policy.pm。
 # 全エンドポイントの handler は Policy::run で、本来のハンドラは mtbpro_handler に書く。
 settings:
+  # 既定は安全側: チェックしたエンドポイントだけ許可（一度も保存していなければ、どれも許可しない）
   restricted:
-    default: 0
+    default: 1
     scope: system
   allowed_endpoints:
     scope: system
@@ -100,11 +111,19 @@ settings:
   allow_object_sync:
     default: 0
     scope: system
+  # 使えるユーザー。all_users が 1（既定）なら絞らない。allowed_users はサインイン名（改行区切り）で、
+  # 保存のときに ID（allowed_user_ids）に直して照合する（save_config_filter）
+  all_users:
+    default: 1
+    scope: system
+  allowed_users:
+    scope: system
 system_config_template:
   code: $MtbPro::MtbPro::Policy::config_template
 
 # ID を付けない名前で登録すると、全エンドポイントの前後で呼ばれる。
 callbacks:
+  save_config_filter.MtbPro: $MtbPro::MtbPro::Policy::save_config_filter
   pre_run_data_api: $MtbPro::MtbPro::Audit::pre_run
   post_run_data_api: $MtbPro::MtbPro::Audit::post_run
 

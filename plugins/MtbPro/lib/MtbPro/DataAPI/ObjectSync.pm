@@ -134,6 +134,7 @@ sub _sync_one {
         $cols{$k} = '' if !exists $cols{$k} && $model->has_column($k);
     }
     $out->{ignored} = \@ignored if @ignored;
+    _check_paths( $base, \%cols, \%meta );
 
     # ---- 無い: その ID で作る
     unless ($target) {
@@ -244,6 +245,37 @@ sub _sync_one {
     $out;
 }
 
+# ファイルの置き場所になる値を検査する。アセットの file_path は restore_asset_file が書く先になり、テンプレートの
+# outfile・アーカイブマッピングの file_template は再構築で書く先になる。ここを自由に書けると、サーバの任意の
+# ファイル（mt-config.cgi やプラグインの .pm）を上書きできてしまう。正規のアセットはサイト（%r）かアーカイブ（%a）の
+# 下にあり、出力先は相対パス。それ以外は断る
+sub _check_paths {
+    my ( $base, $cols ) = @_;
+    my $dotdot = sub { my ($v) = @_; defined $v && $v =~ m{(?:\A|[/\\])\.\.(?:[/\\]|\z)} };
+    my $bad    = sub { my ($v) = @_; $dotdot->($v) || ( defined $v && $v =~ /[\x00\\]/ ) };
+    if ( $base eq 'asset' ) {
+        for my $k (qw(file_path url)) {
+            next unless defined $cols->{$k} && length $cols->{$k};
+            die "$k must start with %r/ or %a/ (the site or archive path): $cols->{$k}\n"
+                if $k eq 'file_path' && $cols->{$k} !~ m{\A%[ra]/};
+            die "$k must not contain '..': $cols->{$k}\n" if $bad->( $cols->{$k} );
+        }
+        for my $k (qw(file_path file_name)) {
+            next unless defined $cols->{$k} && length $cols->{$k};
+            ( my $name = $cols->{$k} ) =~ s{.*/}{};
+            die "This type of file is not allowed: $name\n" if MtbPro::Util::is_executable($name);
+        }
+    }
+    my %out = ( template => 'outfile', templatemap => 'file_template' );
+    if ( my $k = $out{$base} ) {
+        my $v = $cols->{$k};
+        # 出力先は MT のテンプレートタグを含められる（正規表現の \ など）ので、区切りとしての .. と先頭の / だけを見る。
+        # 公開のときに MT が組み立てる値なので、ここで止められるのは文字どおりのものだけ（本体の公開機能の性質）
+        die "$k must be relative to the site and must not contain '..': $v\n" if defined $v && ( $v =~ m{\A/} || $dotdot->($v) );
+    }
+    1;
+}
+
 # 親が無い・別サイトの親を指すものは書かない（ID がずれた参照を作らないため）
 sub _check_refs {
     my ( $model, $cols, $src ) = @_;
@@ -336,6 +368,25 @@ sub _file_state {
     $out->{fileNeeded} = ( $state eq 'missing' || ( $state eq 'differs' && $may_write ) ) ? \1 : \0;
 }
 
+# $path が $root の下にあるか（.. を含むもの・root の外を指すシンボリックリンクの下は外とみなす）
+sub _inside {
+    my ( $path, $root ) = @_;
+    return 0 if $path =~ m{(?:\A|/)\.\.(?:/|\z)};
+    require Cwd;
+    my $r = Cwd::realpath($root) // return 0;
+    # まだ無いディレクトリは、在る所までさかのぼって実体を見る
+    my $dir = File::Basename::dirname($path);
+    my @rest;
+    while ( !-d $dir ) {
+        my $parent = File::Basename::dirname($dir);
+        return 0 if $parent eq $dir;
+        unshift @rest, File::Basename::basename($dir);
+        $dir = $parent;
+    }
+    my $d = Cwd::realpath($dir) // return 0;
+    $d eq $r || index( $d, "$r/" ) == 0;
+}
+
 sub _sha256 {
     my ($path) = @_;
     my $sha = Digest::SHA->new(256);
@@ -403,7 +454,16 @@ sub restore_asset_file {
         or return $app->error( 'Asset not found', 404 );
     my $path = $asset->file_path;
     return $app->error( 'This asset has no file path (it may be a link).', 400 ) unless defined $path && length $path;
+    # 書く先はサイトかアーカイブのディレクトリの中だけ。実際のファイル名でも実行形式を断る（file_name だけを見ると、
+    # file_path を mt-config.cgi などにしたアセットで任意のファイルを上書きできてしまう）
     deny_executable( $app, $asset->file_name || $path ) or return;
+    ( my $base_name = $path ) =~ s{.*[/\\]}{};
+    deny_executable( $app, $base_name ) or return;
+    my $inside = 0;
+    for my $root ( grep { defined && length } $site->site_path, ( $site->can('archive_path') ? $site->archive_path : () ) ) {
+        $inside = 1 if _inside( $path, $root );
+    }
+    return $app->error( "The file path of this asset is outside the site: $path", 400 ) unless $inside;
 
     my ( $fh, $info ) = $app->upload_info('file');
     return $app->error( 'A parameter "file" is required.', 400 ) unless $fh;

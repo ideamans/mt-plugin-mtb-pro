@@ -17,9 +17,10 @@ BEGIN {
 use File::Spec;
 use MT::Test::DataAPI;
 use MT::Test::Permission;
-use MtbProTest qw(user_with body_of last_log_message);
+use MtbProTest qw(user_with body_of last_log_message open_endpoints);
 
 $test_env->prepare_fixture('db_data');
+open_endpoints();    # 既定は閉じている（安全側）。管理画面で「すべて許可」にしたのと同じにする
 
 my $blog = MT->model('blog')->load(1);
 

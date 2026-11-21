@@ -81,7 +81,11 @@ sub _config {
     $p->get_config_hash('system') || {};
 }
 
-sub restricted { _config()->{restricted} ? 1 : 0 }
+# 既定は絞る（安全側）。値が無い（一度も保存していない・空で保存された）ときも絞る
+sub restricted {
+    my $v = _config()->{restricted};
+    defined $v && $v ne '' ? ( $v ? 1 : 0 ) : 1;
+}
 
 # 保存された許可の一覧。一度も保存していなければ undef。
 sub _saved_list {
@@ -93,9 +97,46 @@ sub _saved_list {
 sub is_allowed {
     my ($id) = @_;
     return 1 if $ALWAYS{$id};
+    return 1 if MtbPro::Util::allow_all();
     return 1 unless restricted();
     my %ok = map { $_ => 1 } @{ _saved_list() || [] };
     $ok{$id} ? 1 : 0;
+}
+
+# 使えるユーザーを絞る（構築者だけに使わせる）。「全員に許可する」なら絞らない（既定）。
+# 照合は ID で行う。名前で照合すると、システム管理者が Data API でユーザー名を付け替えて（許可された人の名前を
+# 自分に付けて）通れてしまう。設定画面の名前は保存のときに ID に直す（save_config_filter）。
+sub users_restricted { _config()->{all_users} // 1 ? 0 : 1 }
+
+sub user_allowed {
+    my ($user) = @_;
+    return 1 if MtbPro::Util::allow_all();
+    return 1 unless users_restricted();
+    return 0 unless $user && $user->id;
+    my %ok = map { $_ => 1 } @{ _config()->{allowed_user_ids} || [] };
+    $ok{ $user->id } ? 1 : 0;
+}
+
+# 設定画面の保存（MT::Plugin::save_config から呼ばれる）。テキストエリアのユーザー名を ID に直して持つ。
+# 見つからない名前は ID にならない（誰も通さない）。画面で「見つからない」と出す
+sub save_config_filter {
+    my ( $cb, $plugin, $data, $scope ) = @_;
+    return 1 unless ( $scope || '' ) eq 'system';
+    my @names = _user_lines( $data->{allowed_users} );
+    my @ids;
+    for my $n (@names) {
+        my $u = MT->model('author')->load( { name => $n, type => 1 } );
+        push @ids, $u->id if $u;
+    }
+    $data->{allowed_user_ids} = \@ids;
+    $data->{all_users} = $data->{all_users} ? 1 : 0;
+    1;
+}
+
+sub _user_lines {
+    my ($text) = @_;
+    my %seen;
+    grep { length && !$seen{$_}++ } map { s/\A\s+|\s+\z//gr } split /\r?\n/, ( defined $text ? $text : '' );
 }
 
 # config.yaml の handler。許可を見てから本来のハンドラ（mtbpro_handler）に渡す。
@@ -105,6 +146,13 @@ sub run {
     unless ( is_allowed($id) ) {
         return $app->error(
             "This endpoint ($id) is turned off in the MtbPro plugin settings. A system administrator can turn it on in the admin screen (System > Plugins > MtbPro > Settings); it cannot be changed through the Data API.",
+            403
+        );
+    }
+    unless ( $ALWAYS{$id} || user_allowed( $app->user ) ) {
+        my $name = $app->user ? $app->user->name : '';
+        return $app->error(
+            "MtbPro is limited to the users listed in the MtbPro plugin settings, and '$name' is not one of them. A system administrator can change the list in the admin screen (System > Plugins > MtbPro > Settings); it cannot be changed through the Data API.",
             403
         );
     }
@@ -126,6 +174,10 @@ sub get_endpoint_policy {
     +{  restricted   => $restricted ? \1 : \0,
         fileUpload   => MtbPro::Util::switch_state('file_upload')->{enabled} ? \1 : \0,
         objectSync   => MtbPro::Util::switch_state('object_sync')->{enabled} ? \1 : \0,
+        # 使えるユーザーを絞っているか、呼んだ人が使えるか（名簿そのものは出さない）
+        usersRestricted => users_restricted() ? \1 : \0,
+        allowAll        => MtbPro::Util::allow_all() ? \1 : \0,
+        youAreAllowed   => user_allowed( $app->user ) ? \1 : \0,
         # どこで決まっているか（forcedBy: config ならインフラが mt-config.cgi か環境変数で強制。null なら管理画面の設定）
         switches     => [
             map {
@@ -148,14 +200,18 @@ sub get_endpoint_policy {
 sub config_template {
     my ( $plugin, $param, $scope ) = @_;
     my $saved   = _saved_list();
-    my %checked = map { $_ => 1 } @{ $saved || [ recommended_endpoints() ] };
+    # 画面のチェックは効いている状態をそのまま出す（一度も保存していなければ何も許可していないので、何もチェックしない）
+    my %checked = map { $_ => 1 } @{ $saved || [] };
     my $r       = restricted();
     my %rec     = map { $_ => 1 } recommended_endpoints();
 
     require MtbPro::OpenAPI;
     my $h = sub { MT::Util::encode_html( $_[0] ) };
     require MtbPro::Util;
-    my $out = qq{<h4 class="mt-1 mb-1"><__trans phrase="Switches"></h4>\n<p class="text-muted"><__trans phrase="Important switches. The server administrator can force them in mt-config.cgi (or the environment); a forced switch cannot be changed here. Otherwise a system administrator decides here. Both are off by default and neither can be changed through the Data API."></p>\n<div class="form-group">\n};
+    my $out = MtbPro::Util::allow_all()
+        ? qq{<div class="alert alert-warning"><__trans phrase="MtbProAllowAll is on in mt-config.cgi (or the environment): everything in MtbPro is allowed, whatever is set on this screen. It is meant for testing; ask the server administrator to remove it for real use."></div>\n}
+        : '';
+    $out .= qq{<h4 class="mt-1 mb-1"><__trans phrase="Switches"></h4>\n<p class="text-muted"><__trans phrase="Important switches. The server administrator can force them in mt-config.cgi (or the environment); a forced switch cannot be changed here. Otherwise a system administrator decides here. Both are off by default and neither can be changed through the Data API."></p>\n<div class="form-group">\n};
     my %switch_label = (
         file_upload => 'Allow file writing (theme files, site files, asset files)',
         object_sync => 'Allow migration writing (objects sync: writes with IDs and dates kept, bypassing publishing)',
@@ -175,8 +231,26 @@ sub config_template {
             $forced ? qq{<div class="text-muted small"><__trans phrase="Fixed by [_1] in mt-config.cgi (or the environment). Ask the server administrator to change it." params="$sw->{directive}"></div>} : '';
     }
     $out .= "</div>\n";
+
+    # 使えるユーザー
+    my $cfg   = _config();
+    my $all   = $cfg->{all_users} // 1;
+    my %ids   = map { $_ => 1 } @{ $cfg->{allowed_user_ids} || [] };
+    my @lines = _user_lines( $cfg->{allowed_users} );
+    my $list  = '';
+    for my $n (@lines) {
+        my $u = MT->model('author')->load( { name => $n, type => 1 } );
+        $list .= $u && $ids{ $u->id }
+            ? sprintf( qq{<li>%s <span class="text-muted">(ID %d)</span></li>}, $h->($n), $u->id )
+            : sprintf( qq{<li class="text-danger">%s <__trans phrase="(user not found; this line lets nobody in)"></li>}, $h->($n) );
+    }
+    $out .= qq{<h4 class="mt-3 mb-1"><__trans phrase="Users"></h4>\n<p class="text-muted"><__trans phrase="MtbPro includes dangerous operations. Limit it to the people who build the site. The audit log and the endpoint policy stay readable by everyone who can read them now."></p>\n};
+    $out .= sprintf qq{<div class="form-check"><input type="checkbox" class="form-check-input" id="mtbpro-all-users" name="all_users" value="1" onchange="mtbproUsersToggle()"%s><label class="form-check-label" style="font-weight:normal" for="mtbpro-all-users"><__trans phrase="Allow all users (no limit)"></label></div>\n},
+        $all ? ' checked="checked"' : '';
+    $out .= sprintf qq{<div id="mtbpro-users"%s><label for="mtbpro-allowed-users" class="mt-2"><__trans phrase="Sign-in names of the users allowed to use MtbPro (one per line)"></label><textarea class="form-control" id="mtbpro-allowed-users" name="allowed_users" rows="5">%s</textarea>%s</div>\n},
+        $all ? ' style="display:none"' : '', $h->( join "\n", @lines ), $list ? qq{<ul class="mt-2 mb-0">$list</ul>} : '';
     $out .= <<HTML;
-<p><__trans phrase="Choose which MtbPro endpoints the Data API answers. Open everything while building the site, and close the dangerous ones before it goes into operation. This can only be changed here, not through the Data API."></p>
+<p><__trans phrase="Choose which MtbPro endpoints the Data API answers. Nothing is allowed until you choose (safe by default): allow only what you use. You can also allow everything while building the site and narrow it down before it goes into operation. This can only be changed here, not through the Data API."></p>
 <div class="form-group">
   <div class="form-check">
     <input type="radio" class="form-check-input" id="mtbpro-restricted-0" name="restricted" value="0" onchange="mtbproToggle()"@{[ $r ? '' : ' checked="checked"' ]}>
@@ -214,6 +288,9 @@ HTML
 function mtbproToggle() {
   var on = document.getElementById('mtbpro-restricted-1').checked;
   document.getElementById('mtbpro-endpoints').style.display = on ? '' : 'none';
+}
+function mtbproUsersToggle() {
+  document.getElementById('mtbpro-users').style.display = document.getElementById('mtbpro-all-users').checked ? 'none' : '';
 }
 function mtbproCheck(which) {
   document.querySelectorAll('input.mtbpro-endpoint').forEach(function (el) {

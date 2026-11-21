@@ -27,7 +27,8 @@ my $plugin = MT->component('MtbPro');
 # 管理画面の保存と同じ形で設定する（チェックが1つなら文字列、複数なら配列、0 なら来ない）
 sub set_policy {
     my (%param) = @_;
-    $plugin->save_config( \%param, 'system' );
+    # 画面と同じく「全員に許可する」も送る（既定はチェックあり。送らないと「絞る」になり、全員が締め出される）
+    $plugin->save_config( { all_users => 1, %param }, 'system' );
 }
 
 sub allowed_map {
@@ -53,24 +54,34 @@ my $closed = qr/turned off in the MtbPro plugin settings/;
 }
 
 test_data_api(
-    [   {   note         => '既定はすべて許可（構築時）',
+    [   {   note         => '既定は閉じている（安全側。一度も保存していなければ、常に開いているもの以外はどれも許可しない）',
             path         => '/v7/endpointPolicy',
             method       => 'GET',
             is_superuser => 1,
             complete     => sub {
                 my $res = body_of( $_[1] );
-                ok( !$res->{restricted}, '絞っていない' );
+                ok( $res->{restricted}, '絞っている' );
+                ok( !$res->{allowAll}, 'MtbProAllowAll は無い' );
                 my $map = allowed_map($res);
-                is( scalar( grep { !$_ } values %$map ), 0, '全部が許可' );
+                my @open = sort grep { $map->{$_} } keys %$map;
+                is_deeply( \@open, [ sort keys %MtbPro::Policy::ALWAYS ], '開いているのは常に開いているものだけ' );
                 is( $res->{totalResults}, 25, '25 本' );
                 is( scalar @{ $res->{groups} }, 5, '5 段' );
             },
         },
-        {   note         => '既定では危ないものも呼べる',
+        {   note         => '既定ではシステム管理者でも危ないものは呼べない',
             path         => '/v7/users/me/apiPassword/issue',
             method       => 'POST',
-            author_id    => $writer->id,
-            code         => 200,
+            is_superuser => 1,
+            code         => 403,
+            error        => $closed,
+        },
+        {   note      => '管理画面で「すべて許可する（構築時）」にすれば呼べる',
+            setup     => sub { set_policy( restricted => 0 ) },
+            path      => '/v7/users/me/apiPassword/issue',
+            method    => 'POST',
+            author_id => $writer->id,
+            code      => 200,
         },
         {   note   => '運用時: 読み取りの1本だけ許可（チェック1つは文字列で来る）',
             setup  => sub { set_policy( restricted => 1, allowed_endpoints => 'get_site_data_api' ) },
@@ -172,14 +183,14 @@ test_data_api(
     like( $html, qr/value="get_directory" data-recommended="1" checked/, '保存したものにチェック' );
     like( $html, qr/value="issue_api_password" data-recommended="0">/, '保存していないものはチェックなし' );
 
-    # 一度も保存していなければ、おすすめ（読み取りとコンテンツ）にチェックが付いた状態で出す
+    # 一度も保存していなければ、閉じた状態（運用時・チェックなし）で出す。効いている状態をそのまま見せる
     my $pdata = $plugin->get_config_obj('system');
     $pdata->remove if $pdata->id;
     MT->request( 'plugin_config.' . $plugin->id, undef );
     $html = $plugin->config_template( {}, 'system' );
-    like( $html, qr/id="mtbpro-restricted-0" name="restricted" value="0" onchange="mtbproToggle\(\)" checked/, '既定は構築時' );
-    like( $html, qr/<div id="mtbpro-endpoints" style="display:none">/, '構築時は一覧を隠す' );
-    like( $html, qr/value="update_entry_author" data-recommended="1" checked/, 'おすすめにはチェック' );
+    like( $html, qr/id="mtbpro-restricted-1" name="restricted" value="1" onchange="mtbproToggle\(\)" checked/, '既定は運用時（絞る）' );
+    like( $html, qr/<div id="mtbpro-endpoints">/, '運用時は一覧を見せる' );
+    like( $html, qr/value="update_entry_author" data-recommended="1">/, 'おすすめにもチェックは付けない（効いていないので）' );
     like( $html, qr/value="import_users_bulk" data-recommended="0">/, '危ないものはチェックなし' );
 }
 
