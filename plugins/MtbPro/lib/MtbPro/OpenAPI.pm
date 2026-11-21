@@ -236,8 +236,33 @@ $SPECS{get_audit_log} = _spec(
 $SPECS{get_endpoint_policy} = _spec(
     tags        => ['MtbPro'],
     summary     => 'Retrieve which MtbPro endpoints are open',
-    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, always) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
+    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, migration, always) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
     permissions => '- any signed-in user',
+);
+
+my $sync_note = 'For migrations only: needs "MtbProAllowObjectSync 1" in mt-config.cgi. Objects are saved directly, so nothing is republished, no revision is kept and the save callbacks of the admin screen do not run (republish afterwards).';
+$SPECS{sync_objects} = _spec(
+    tags        => ['MtbPro'],
+    summary     => 'Write objects with their IDs and dates kept, comparing first',
+    description => "Brings entries, pages, categories, folders, assets, templates, archive mappings and custom field definitions to the values given, keeping the ID, the created and modified dates and the author. Each object is compared with what this MT has: the same (blank and control characters aside) is left alone, a missing one is created with its ID, a different one is updated column by column. Something changed here after since is kept unless prefer=source or force names it (targetChanged, bothChanged, unknown); a different object created here after since with the same ID is never written (idCollision). Without commit=true nothing is written (a preview). Nothing is ever deleted. $sync_note",
+    permissions => '- system administrator',
+    body        => _form(
+        objects => { type => 'string', description => 'JSON array of {type, id, values, tags, categories:[{id, primary}], assets:[{id, embedded}], file:{sha256}}. type is the element name of a Movable Type backup (entry, page, category, folder, image, file, audio, video, template, templatemap, field); values holds columns and meta (field.<basename>) as in a backup.' },
+        since   => { type => 'string',  description => 'When this MT was copied from the source (YYYYMMDDhhmmss, site time). Changes here after it are protected.' },
+        prefer  => { type => 'string',  description => 'target (default: keep changes made here) or source (overwrite them).' },
+        force   => { type => 'string',  description => 'Comma separated type:id to write even if changed here (not idCollision).' },
+        commit  => { type => 'boolean', description => 'Write (default false: preview only).' },
+    ),
+);
+$SPECS{restore_asset_file} = _spec(
+    tags        => ['Assets'],
+    summary     => 'Put the file of an asset in place without changing the asset',
+    description => "Writes the file to the path the asset already has (creating directories), even when no file is there yet, which replace refuses. The asset itself (ID, URL, dates) is not saved. The same file is not written again. $sync_note $upload_note",
+    permissions => '- system administrator',
+    body        => _multipart(
+        file   => { type => 'string', format => 'binary', description => 'The file.' },
+        sha256 => { type => 'string', description => 'Expected SHA-256 of the file (refused if it does not match).' },
+    ),
 );
 
 # config.yaml の openapi_handler から呼ばれる。spec_<エンドポイントID>。

@@ -1,0 +1,310 @@
+#!/usr/bin/perl
+# ID を変えずにオブジェクトを書き込む（移行用）: sync_objects と restore_asset_file。
+use strict;
+use warnings;
+use utf8;
+use FindBin;
+use lib "$FindBin::Bin/../../../t/lib", "$FindBin::Bin/lib";
+use Test::More;
+use MT::Test::Env;
+our $test_env;
+
+BEGIN {
+    $test_env = MT::Test::Env->new;
+    $ENV{MT_CONFIG} = $test_env->config_file;
+}
+
+use Digest::SHA ();
+use MT::Util ();
+use MT::Test::DataAPI;
+use MT::Test::Permission;
+use MtbProTest qw(user_with body_of);
+
+$test_env->prepare_fixture('db_data');
+
+my $blog = MT->model('blog')->load(1);
+my $site = $test_env->path('site');
+mkdir $site;
+$blog->site_path($site);
+$blog->site_url('http://example.com/site/');
+$blog->save or die $blog->errstr;
+
+my $since = '20260331000000';
+my $cat   = MT::Test::Permission->make_category( blog_id => $blog->id, label => 'news' );
+my $writer = user_with( 'mtbpro_sync_writer', $blog->id, qw(create_post edit_all_posts) );
+
+# target で since の前に作られ、その後変わっていない記事
+my $old = MT::Test::Permission->make_entry( blog_id => $blog->id, author_id => 1, title => 'old', text => "a\x0bb" );
+_set( $old, created_on => '20200101000000', modified_on => '20200101000000' );
+# target で since の後に編集された記事
+my $edited = MT::Test::Permission->make_entry( blog_id => $blog->id, author_id => 1, title => 'edited here' );
+_set( $edited, created_on => '20200101000000', modified_on => '20260501000000' );
+# target で since の後に作られた別物（source の新規と同じ ID）
+my $other = MT::Test::Permission->make_entry( blog_id => $blog->id, author_id => 1, title => 'made here' );
+_set( $other, created_on => '20260601000000', modified_on => '20260601000000' );
+
+sub _set {
+    my ( $obj, %v ) = @_;
+    $obj->column( $_, $v{$_} ) for keys %v;
+    $obj->save or die $obj->errstr;
+}
+
+sub entry_src {
+    my ( $id, %v ) = @_;
+    my $tags = delete $v{tags};
+    my $cats = delete $v{categories};
+    +{  type   => 'entry',
+        id     => $id,
+        values => {
+            blog_id => $blog->id, author_id => 1, status => 2, title => "entry $id", text => 'body',
+            created_on => '20200101000000', modified_on => '20200101000000', authored_on => '20200101000000', %v,
+        },
+        ( $tags ? ( tags => $tags ) : () ),
+        ( $cats ? ( categories => $cats ) : () ),
+    };
+}
+
+sub objects { MT::Util::to_json( [@_] ) }
+my %on = ( MtbProAllowObjectSync => 1 );
+my $new_id = 90001;
+
+sub item { body_of( $_[0] )->{items}[0] }
+
+my $png   = "\x89PNG\r\n\x1a\nmtbpro";
+my $file  = $test_env->save_file( 'upload/new.png', $png );
+my $sum   = Digest::SHA::sha256_hex($png);
+my $asset_src = {
+    type   => 'image',
+    id     => 90002,
+    values => {
+        blog_id => $blog->id, file_path => '%r/img/new.png', url => '%r/img/new.png', file_name => 'new.png',
+        file_ext => 'png', mime_type => 'image/png', label => 'new', created_on => '20260401000000',
+        modified_on => '20260401000000',
+    },
+    file => { sha256 => $sum },
+};
+
+test_data_api(
+    [   {   note         => '設定が無ければ断る',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects( entry_src($new_id) ), since => $since },
+            code         => 403,
+            error        => qr/MtbProAllowObjectSync/,
+        },
+        {   note      => 'システム管理者でなければ断る',
+            path      => '/v7/objects/sync',
+            method    => 'POST',
+            author_id => $writer->id,
+            params    => { objects => objects( entry_src($new_id) ), since => $since },
+            config    => \%on,
+            code      => 403,
+        },
+        {   note         => 'since が無ければ断る',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects( entry_src($new_id) ) },
+            config       => \%on,
+            code         => 400,
+        },
+        {   note         => 'commit なしは書かない（下見）',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects( entry_src($new_id) ), since => $since },
+            config       => \%on,
+            complete     => sub {
+                my $it = item( $_[1] );
+                is( $it->{state},  'create', '作る' );
+                ok( !$it->{applied}, '書いていない' );
+                ok( !MT->model('entry')->load($new_id), '記事は無いまま' );
+            },
+        },
+        {   note         => '無いものはその ID・日時・タグ・カテゴリで作る',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects(
+                    entry_src( $new_id, modified_on => '20260402000000', tags => [ 'a', 'b' ], categories => [ { id => $cat->id, primary => 1 } ] )
+                ),
+                since  => $since,
+                commit => 'true',
+            },
+            config   => \%on,
+            complete => sub {
+                is( item( $_[1] )->{state}, 'create', '作った' );
+                my $e = MT->model('entry')->load($new_id);
+                ok( $e, '同じ ID で作った' );
+                is( $e->modified_on, '20260402000000', '更新日時はそのまま' );
+                is( $e->created_on,  '20200101000000', '作成日時はそのまま' );
+                is_deeply( [ sort $e->get_tags ], [ 'a', 'b' ], 'タグ' );
+                is( $e->category && $e->category->id, $cat->id, '主カテゴリ' );
+            },
+        },
+        {   note         => '同じものは書かない（何度流しても同じ）',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects(
+                    entry_src( $new_id, modified_on => '20260402000000', tags => [ 'b', 'a' ], categories => [ { id => $cat->id, primary => 1 } ] )
+                ),
+                since  => $since,
+                commit => 1,
+            },
+            config   => \%on,
+            complete => sub { is( item( $_[1] )->{state}, 'same', '同じ' ) },
+        },
+        {   note         => 'target で変わっていないものは違う列だけ書き、更新日時も source のもの',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $old->id, title => 'from source', text => 'ab', modified_on => '20260410000000' ) ),
+                since   => $since,
+                commit  => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'update', '更新' );
+                my $e = MT->model('entry')->load( $old->id );
+                is( $e->title,       'from source',    '題が変わった' );
+                is( $e->modified_on, '20260410000000', '更新日時は source のもの（書いた時刻にならない）' );
+                is( $e->text, "a\x0bb", '制御文字が落ちただけの本文は書き戻さない' );
+                ok( !grep( { $_ eq 'text' } @{ $it->{diff} } ), '本文は違いに入らない' );
+            },
+        },
+        {   note         => 'target で since の後に変わったものは書かない',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects( entry_src( $edited->id, title => 'source' ) ), since => $since, commit => 1 },
+            config       => \%on,
+            complete     => sub {
+                my $it = item( $_[1] );
+                is( $it->{state},  'targetChanged', 'target で変わった' );
+                is( $it->{action}, 'skip',          '飛ばす' );
+                is( MT->model('entry')->load( $edited->id )->title, 'edited here', 'そのまま' );
+            },
+        },
+        {   note         => 'force で名指しすれば書く',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $edited->id, title => 'source' ) ),
+                since   => $since,
+                force   => 'entry:' . $edited->id,
+                commit  => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                is( item( $_[1] )->{action}, 'update', '書いた' );
+                is( MT->model('entry')->load( $edited->id )->title, 'source', '変わった' );
+            },
+        },
+        {   note         => 'target で since の後に作られた別物の ID は、prefer=source でも書かない',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $other->id, created_on => '20260415000000', modified_on => '20260415000000' ) ),
+                since   => $since,
+                prefer  => 'source',
+                force   => 'entry:' . $other->id,
+                commit  => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                is( item( $_[1] )->{state}, 'idCollision', 'ID の衝突' );
+                is( MT->model('entry')->load( $other->id )->title, 'made here', 'そのまま' );
+            },
+        },
+        {   note         => '無いカテゴリを指す記事は書かない',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( 90003, categories => [ { id => 999999, primary => 1 } ] ) ),
+                since   => $since,
+                commit  => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'error', 'エラー' );
+                like( $it->{error}, qr/category 999999/, '理由' );
+                ok( !MT->model('entry')->load(90003), '作っていない' );
+            },
+        },
+        {   note         => 'アセットを作ると、ファイルが要ると返す',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects($asset_src), since => $since, commit => 1 },
+            config       => \%on,
+            complete     => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'create', '作った' );
+                ok( $it->{fileNeeded}, 'ファイルが要る' );
+                is( MT->model('asset')->load( { id => 90002, class => '*' } )->class, 'image', '画像として作った' );
+            },
+        },
+        {   note         => 'ファイルを置くには MtbProAllowFileUpload も要る',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            setup        => sub { $_[0]{asset} = MT->model('asset')->load( { id => 90002, class => '*' } ) },
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => \%on,
+            code         => 403,
+        },
+        {   note         => 'sha256 が合わなければ断る',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            setup        => sub { $_[0]{asset} = MT->model('asset')->load( { id => 90002, class => '*' } ) },
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            params       => { sha256 => 'ff' x 32 },
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+        },
+        {   note         => 'ファイルの無いアセットにファイルを置く（記録は変えない）',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            setup        => sub { $_[0]{asset} = MT->model('asset')->load( { id => 90002, class => '*' } ) },
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            params       => { sha256 => $sum },
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            complete     => sub {
+                my $res = body_of( $_[1] );
+                ok( $res->{written}, '書いた' );
+                ok( -f "$site/img/new.png", 'ファイルがある' );
+                is( MT->model('asset')->load( { id => 90002, class => '*' } )->modified_on, '20260401000000', '記録の更新日時はそのまま' );
+            },
+        },
+        {   note         => '置いた後はファイルも同じ',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => { objects => objects($asset_src), since => $since },
+            config       => \%on,
+            complete     => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'same', '同じ' );
+                is( $it->{file},  'same', 'ファイルも同じ' );
+                ok( !$it->{fileNeeded}, 'もう要らない' );
+            },
+        },
+    ]
+);
+
+done_testing;

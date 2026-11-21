@@ -48,6 +48,11 @@ our @GROUPS = (
         note      => 'Issues passwords, opens the Data API of a site, and registers, changes or deletes users. The most dangerous group.',
         endpoints => [qw(issue_api_password update_site_data_api export_users_bulk import_users_bulk synchronize_directory)],
     },
+    {   id        => 'migration',
+        label     => 'Migration',
+        note      => 'Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. They also need MtbProAllowObjectSync 1 in mt-config.cgi. Close them when the migration is over.',
+        endpoints => [qw(sync_objects restore_asset_file)],
+    },
 );
 
 # 閉じられないもの。監査ログを読む口（運用でこそ要る）と、この設定を読む口（なぜ断られたかを知るため）。

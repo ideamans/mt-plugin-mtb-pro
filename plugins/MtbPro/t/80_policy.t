@@ -62,8 +62,8 @@ test_data_api(
                 ok( !$res->{restricted}, '絞っていない' );
                 my $map = allowed_map($res);
                 is( scalar( grep { !$_ } values %$map ), 0, '全部が許可' );
-                is( $res->{totalResults}, 23, '23 本' );
-                is( scalar @{ $res->{groups} }, 4, '4 段' );
+                is( $res->{totalResults}, 25, '25 本' );
+                is( scalar @{ $res->{groups} }, 5, '5 段' );
             },
         },
         {   note         => '既定では危ないものも呼べる',

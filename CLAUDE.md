@@ -1,6 +1,6 @@
 # CLAUDE.md — mt-plugin-mtb-pro
 
-Movable Type の Data API に「管理画面でしかできなかった操作」のエンドポイント（16本）と、
+Movable Type の Data API に「管理画面でしかできなかった操作」のエンドポイント（16本）と、**移行のための ID を保った書き込み**（2本）、
 **Data API の監査ログ**（記録＋読む2本）、**Movable Type Advanced の利用者の一括処理と LDAP**（4本）、**運用時にエンドポイントを閉じる設定**（読む1本）を足す MT プラグイン（`plugins/MtbPro`）。Perl。
 **商用パッケージ**（mtb 本体は OSS）。ライセンス表記を MIT に戻さないこと。
 
@@ -29,6 +29,7 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 | `lib/MtbPro/DataAPI/Directory.pm` | 利用者の管理の診断・LDAP の同期（変わったものを返す）。Enterprise.pack を使う |
 | `lib/MtbPro/DataAPI/UserBulk.pm` | 利用者の一括の書き出し・取り込み（行ごとの結果）。Enterprise.pack の BulkCreation を使う |
 | `lib/MtbPro/DataAPI/File.pm` | アセットの差し替え・サイトのファイル |
+| `lib/MtbPro/DataAPI/ObjectSync.pm` | 移行: ID と日時を保った書き込み（比べてから書く）・アセットのファイルを置く |
 | `lib/MtbPro/Audit.pm` | 監査ログの記録（`pre_run_data_api` / `post_run_data_api`）・保持期間の削除・UTC の時刻 |
 | `lib/MtbPro/AuditLog.pm` | 監査ログのテーブル（`mt_mtbpro_audit`） |
 | `lib/MtbPro/DataAPI/AuditLog.pm` | 監査ログを読む口（消す口は作らない） |
@@ -41,12 +42,16 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
   本体の `pre_run_data_api` は戻り値を見ないので、コールバックでは止められない
 - **開け閉めの設定を変える口を Data API に作らない**（エージェントが自分で開けられてしまう）
 - **新しく足すのは「管理画面でできて Data API でできない」ものだけ。** 判断の基準は
-  mtb と同じ「サイトを1つ作り切れるか」。復元のような重くて戻せない操作は入れない
+  mtb と同じ「サイトを1つ作り切れるか」。復元のような重くて戻せない操作は入れない。
+  **例外は移行の段（`migration`）だけ**（2026-11-21 に利用者の判断で足した。旧環境の差分を ID と日時を保ったまま
+  本番へ足す移行は、管理画面でも Data API でもできないため）。この段は `MtbProAllowObjectSync 1` が無いと動かず、
+  比べてから書き、消さない。ほかの段にこの種の口を足さない
 - **ファイルを書く系は `require_file_upload` を通す**（システム管理者＋設定）。パスは
   `safe_relative_dir` / `safe_file_name`、拡張子は `deny_executable` か `allowed_extension`。
   1つでも飛ばすと、公開された Data API からサーバにファイルを置けてしまう
 - **保存は本体と同じ経路**（`save_object`、`build_post_save_sub`）。`->save` を直接呼ぶと
-  コールバックもリビジョンも再構築も飛ぶ
+  コールバックもリビジョンも再構築も飛ぶ。**例外は `DataAPI/ObjectSync.pm`**（飛ばすのが目的。再構築と外部への同期を
+  移行の途中で走らせないため）。更新日時を保つため `modified_by` の setter（`modified_on` も今にする）を使わず `column` で書く
 - **権限は管理画面と同じ条件**。管理画面のコード（`lib/MT/CMS/*.pm`、プラグインの App/）を読んでから決める
 - **`config.yaml` の値に `: ` を含めるなら引用符で囲む。** YAML として読めないと MT ごと
   起動しなくなる（説明文で実際に落ちた。`make deploy` は再起動の前に確かめる）

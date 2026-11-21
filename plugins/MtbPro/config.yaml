@@ -1,7 +1,7 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.3.0
+version: 0.4.0
 description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
@@ -27,6 +27,10 @@ l10n_lexicon:
     "Files on the server": "サーバー上のファイル"
     "Writes and deletes files in themes and under the site path. They also need MtbProAllowFileUpload 1 in mt-config.cgi.": "テーマおよびサイトパス配下のファイルを作成・削除します。mt-config.cgi に MtbProAllowFileUpload 1 の設定も必要です。"
     "Access and users": "アクセス権とユーザー"
+    "Migration": "移行"
+    "Writes entries, categories, assets and templates with the IDs and dates given, bypassing publishing, revisions and callbacks. They also need MtbProAllowObjectSync 1 in mt-config.cgi. Close them when the migration is over.": "記事・カテゴリ・アセット・テンプレートを、指定した ID と日時のまま書き込みます。再構築・リビジョン・コールバックを通りません。mt-config.cgi に MtbProAllowObjectSync 1 の設定も必要です。移行が終わったら禁止してください。"
+    "Write objects with their IDs and dates kept, comparing first": "オブジェクトを ID と日時を保ったまま書き込む（先に比較する）"
+    "Put the file of an asset in place without changing the asset": "アセットのファイルを所定の場所に置く（アセットは変更しない）"
     "Issues passwords, opens the Data API of a site, and registers, changes or deletes users. The most dangerous group.": "パスワードの発行、サイトの Data API の許可、ユーザーの登録・変更・削除を行います。最も危険な操作です。"
     "The audit log and this setting can always be read through the Data API. Calls to a closed endpoint are refused with 403 and recorded in the audit log.": "監査ログとこの設定は常に Data API から取得できます。禁止したエンドポイントへのリクエストは 403 エラーとなり、監査ログに記録されます。"
     "Change the author of an entry": "記事の作成者を変更する"
@@ -69,6 +73,10 @@ config_settings:
     default: 0
   MtbProFileExtensions:
     default: js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest
+  # ID を変えずにオブジェクトを書き込む口（移行用。sync_objects・restore_asset_file）。
+  # 本体の保存の経路（再構築・リビジョン・コールバック）を通さないので、移行のあいだだけ 1 にする。
+  MtbProAllowObjectSync:
+    default: 0
 
 # どのエンドポイントを開けておくか（システム > プラグイン > MtbPro の設定）。中身は lib/MtbPro/Policy.pm。
 # 全エンドポイントの handler は Policy::run で、本来のハンドラは mtbpro_handler に書く。
@@ -227,6 +235,22 @@ applications:
         handler: '$MtbPro::MtbPro::Policy::run'
         mtbpro_handler: '$MtbPro::MtbPro::DataAPI::File::delete_site_file'
         openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_delete_site_file'
+      -
+        id: sync_objects
+        route: /objects/sync
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::Policy::run'
+        mtbpro_handler: '$MtbPro::MtbPro::DataAPI::ObjectSync::sync_objects'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_sync_objects'
+      -
+        id: restore_asset_file
+        route: /sites/:site_id/assets/:asset_id/restoreFile
+        verb: POST
+        version: 1
+        handler: '$MtbPro::MtbPro::Policy::run'
+        mtbpro_handler: '$MtbPro::MtbPro::DataAPI::ObjectSync::restore_asset_file'
+        openapi_handler: '$MtbPro::MtbPro::OpenAPI::spec_restore_asset_file'
       -
         id: get_directory
         route: /directory

@@ -21,6 +21,8 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | 利用者を行で書き出す（UTF-8） | `GET /users/bulk`（`output=csv` で CSV） | システム管理者 |
 | 利用者を一括で登録・更新・削除（行ごとの結果） | `POST /users/bulk`（`users` の JSON か `file` の CSV、`validateOnly`） | システム管理者・**Movable Type Advanced** |
 | どのエンドポイントが開いているか | `GET /endpointPolicy` | サインインしている人 |
+| **移行**: ID・作成日・更新日・作成者を保ったまま書き込む（比べてから書く。消さない） | `POST /objects/sync` | システム管理者＋`MtbProAllowObjectSync` |
+| **移行**: アセットのファイルを所定の場所に置く（アセットは保存しない） | `POST /sites/:site_id/assets/:asset_id/restoreFile` | システム管理者＋`MtbProAllowObjectSync`＋`MtbProAllowFileUpload` |
 
 **Movable Type Advanced の4本**は Enterprise.pack の処理（`MT::Auth->synchronize_author` / `synchronize_group`、
 `MT::Enterprise::BulkCreation`）をそのまま呼び、本体のエンドポイントの扱いにくいところを埋める
@@ -80,6 +82,7 @@ mtb audit-logs list --note 移行
 | --- | --- | --- |
 | `MtbProAllowFileUpload` | `0` | `1` で、サーバにファイルを書くエンドポイント（テーマ・サイトのファイル）を有効にする |
 | `MtbProFileExtensions` | `js,mjs,css,map,html,htm,json,xml,txt,csv,svg,ico,png,jpg,jpeg,gif,webp,avif,woff,woff2,ttf,otf,eot,pdf,webmanifest` | サイトのファイルとして置ける拡張子 |
+| `MtbProAllowObjectSync` | `0` | `1` で、移行の2本（`objects/sync`・`restoreFile`）を有効にする。移行のあいだだけ |
 | `MtbProAuditLog` | `1` | Data API の監査ログを取る（`0` で止める） |
 | `MtbProAuditReads` | `0` | 読み取り（GET）も残す。件数が桁違いに増える |
 | `MtbProAuditValueLimit` | `2000` | 1つの値を残す長さの上限（文字数） |
@@ -90,6 +93,14 @@ mtb audit-logs list --note 移行
 実行できる種類（.php .cgi .pl .sh .htaccess など）は設定に関係なく常に拒否。
 
 ## 各機能の要点
+
+- **移行（objects/sync）**: 別の MT（旧版のバックアップなど）で編集された記事・カテゴリ・アセット・テンプレート・
+  アーカイブマッピング・フィールド定義を、**同じ ID・作成日・更新日・作成者のまま**書き込む。ID ごと写した本番に
+  写した後の差分を足す移行のため（管理画面の復元は ID を振り直し、Data API は ID も日時も指定できない）。
+  1件ずつ比べ、同じなら書かず、違う列だけを書く。`since`（写した時点）より後にこの MT で変わったものは既定で残し
+  （`prefer=source` か `force` で上書き）、後から作られた別物と ID が重なったもの（`idCollision`）は書かない。
+  `commit` を付けないと下見だけ。**本体の保存の経路を通らない**（再構築・リビジョン・コールバックが走らない。
+  書き終えたら再構築する）。移行が終わったら `MtbProAllowObjectSync` を外し、設定で `migration` の段を閉じる
 
 - **作成者**: `authorId` か `authorName`（サインイン名）のどちらか一方。保存と再構築は本体の
   記事更新と同じ経路（コールバック・リビジョン・公開中なら再構築）。同じ作成者なら何もしない
@@ -136,12 +147,13 @@ Docker が要ります（Apple Silicon ではエミュレーションで動く�
 
 | テスト | 見ていること |
 | --- | --- |
-| `00_compile.t` | 全モジュールの読み込み、18 本の登録と OpenAPI 定義 |
+| `00_compile.t` | 全モジュールの読み込み、25 本の登録と OpenAPI 定義 |
 | `10_author.t` | 作成者の変更（名前・ID、権限の両側、無効なユーザー、ページ） |
 | `20_theme.t` | テーマのファイル（有効化・権限・上書き・`..`・実行形式）と書き出し設定 |
 | `30_block_editor.t` | カスタムブロックの作成・部分更新・綴り違い・identifier とラベルの検証・重複・削除 |
 | `40_access.t` | Webサービスパスワードの発行（本人・他人・再発行）とサイトの Data API の許可 |
 | `50_file.t` | アセットの差し替え（ID・寸法・拡張子）とサイトのファイル（許可リスト・削除・アセットのファイルとディレクトリを断る） |
+| `90_object_sync.t` | 移行の書き込み（有効化・権限・下見・ID と日時を保った作成・同じなら書かない・違う列だけ・本番の変更と ID 衝突を守る・force・無い参照・ファイルを置く） |
 | `60_audit.t` | 監査ログ（記録・伏せ字・切り詰め・ファイル・作業の説明・UTC・日付の解釈・読む口・保持期間） |
 
 ## 動作確認した環境
