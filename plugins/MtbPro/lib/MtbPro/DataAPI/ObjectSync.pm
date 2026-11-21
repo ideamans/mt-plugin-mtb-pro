@@ -131,9 +131,10 @@ sub _sync_one {
     my ( %cols, %meta, @ignored );
     for my $k ( sort keys %$values ) {
         next if $SKIP{$k};
-        if    ( $model->has_column($k) ) { $cols{$k} = $values->{$k} }
-        elsif ( $model->has_meta($k) )   { $meta{$k} = $values->{$k} }
-        else                             { push @ignored, $k }
+        # メタ（カスタムフィールドなど）を先に見る。has_column はメタにも真を返す
+        if    ( $model->has_meta && $model->is_meta_column($k) ) { $meta{$k} = $values->{$k} }
+        elsif ( $model->has_column($k) )                           { $cols{$k} = $values->{$k} }
+        else                                                       { push @ignored, $k }
     }
     for my $k ( @{ $CLEARABLE{$base} || [] } ) {
         $cols{$k} = '' if !exists $cols{$k} && $model->has_column($k);
@@ -154,6 +155,7 @@ sub _sync_one {
             $obj->set_tags( @{ $src->{tags} } ) if $src->{tags} && $obj->can('set_tags');
             $obj->save or die( ( $obj->errstr || 'save failed' ) . "\n" );
             _write_relations( $obj, $src );
+            _remember( $base, $id, $obj );
         }
         $out->{action}  = 'create';
         $out->{applied} = $commit ? \1 : \0;
@@ -218,7 +220,10 @@ sub _sync_one {
         $state = 'unknown';    # 更新日時を持たない種類（アーカイブマッピング・フィールド定義）
     }
     else {
-        my $t_changed = $tm && $tm gt $since && $tm ne $sm;
+        # この口で前に書いたものは、そのとき書いた更新日時を覚えている。target の更新日時がそれのままなら、
+        # target では変わっていない（source がまた変わっただけ。切り替えの日に差分を流し直すとき）
+        my $wrote = _remembered( $base, $id );
+        my $t_changed = $tm && $tm gt $since && $tm ne $sm && !( defined $wrote && $tm eq $wrote );
         my $s_changed = $sm && $sm gt $since;
         $state = !$t_changed ? 'update' : $s_changed ? 'bothChanged' : 'targetChanged';
     }
@@ -238,6 +243,7 @@ sub _sync_one {
             $target->save or die( ( $target->errstr || 'save failed' ) . "\n" );
         }
         _write_relations( $target, $src, \%rel );
+        _remember( $base, $id, $target );
     }
     $out->{applied} = ( $write && $commit ) ? \1 : \0;
     _file_state( $out, $src, $base eq 'asset' ? $target : undef, $write || $state eq 'same' );
@@ -359,6 +365,27 @@ sub _norm {
 }
 
 sub _same { _norm( $_[0] ) eq _norm( $_[1] ) }
+
+# 書いたときの更新日時を覚える（mt_plugindata。キーは objsync:<種類>:<ID>）。表を足さずに済ませるため
+sub _mark_key { "objsync:$_[0]:$_[1]" }
+
+sub _remembered {
+    my ( $base, $id ) = @_;
+    my $pd = MT->model('plugindata')->load( { plugin => 'MtbPro', key => _mark_key( $base, $id ) } ) or return undef;
+    my $data = $pd->data;
+    ref $data eq 'HASH' ? $data->{modified_on} : undef;
+}
+
+sub _remember {
+    my ( $base, $id, $obj ) = @_;
+    return unless $obj->has_column('modified_on');
+    my $class = MT->model('plugindata');
+    my $pd = $class->load( { plugin => 'MtbPro', key => _mark_key( $base, $id ) } ) || $class->new;
+    $pd->plugin('MtbPro');
+    $pd->key( _mark_key( $base, $id ) );
+    $pd->data( { modified_on => scalar $obj->modified_on } );
+    $pd->save or die $pd->errstr . "\n";
+}
 
 sub _ts {
     my ($v) = @_;

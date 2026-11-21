@@ -30,6 +30,15 @@ $blog->site_url('http://example.com/site/');
 $blog->save or die $blog->errstr;
 
 my $since = '20260331000000';
+
+# カスタムフィールド（field.*）はメタ。テストの MT には CustomFields（Commercial.pack）が無いので、CustomFields と同じ
+# install_meta で記事にメタの列を足す。has_column はメタにも真を返すので、列とメタを取り違えると値が消える（0.4.0 の不具合）
+MT->model('entry')->install_meta( { column_defs => { 'field.mtbpro_note' => 'vclob', 'field.mtbpro_flag' => 'vchar' } } );
+my $with_cf = MT::Test::Permission->make_entry( blog_id => 1, author_id => 1, title => 'with cf', excerpt => '', text_more => '', keywords => '' );
+$with_cf->meta( 'field.mtbpro_note', '<form mt:asset-id="1"><a href="/a.jpg">a</a></form>' );
+$with_cf->meta( 'field.mtbpro_flag', 'on' );
+$with_cf->column( $_, '20200101000000' ) for qw(created_on modified_on);
+$with_cf->save or die $with_cf->errstr;
 my $cat   = MT::Test::Permission->make_category( blog_id => $blog->id, label => 'news' );
 my $writer = user_with( 'mtbpro_sync_writer', $blog->id, qw(create_post edit_all_posts) );
 
@@ -176,6 +185,99 @@ test_data_api(
                 is( $e->modified_on, '20260410000000', '更新日時は source のもの（書いた時刻にならない）' );
                 is( $e->text, "a\x0bb", '制御文字が落ちただけの本文は書き戻さない' );
                 ok( !grep( { $_ eq 'text' } @{ $it->{diff} } ), '本文は違いに入らない' );
+            },
+        },
+        {   note         => 'カスタムフィールドが同じなら same（列として読んで空と比べない）',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $with_cf->id, title => 'with cf', authored_on => $with_cf->authored_on,
+                    status => $with_cf->status, text => $with_cf->text,
+                    'field.mtbpro_note' => '<form mt:asset-id="1"><a href="/a.jpg">a</a></form>', 'field.mtbpro_flag' => 'on' ) ),
+                since => $since,
+            },
+            config   => \%on,
+            complete => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'same', '同じ' );
+                is_deeply( $it->{diff}, [], '違いは無い' );
+            },
+        },
+        {   note         => 'カスタムフィールドの違いはメタとして書き、ほかのフィールドを消さない',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $with_cf->id, title => 'with cf', authored_on => $with_cf->authored_on,
+                    status => $with_cf->status, text => $with_cf->text, modified_on => '20260405000000',
+                    'field.mtbpro_note' => '<form mt:asset-id="1"><a href="/a.jpg">a</a></form>', 'field.mtbpro_flag' => 'off' ) ),
+                since  => $since,
+                commit => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                my $it = item( $_[1] );
+                is( $it->{state}, 'update', '更新' );
+                is_deeply( [ sort grep { /^field\./ } @{ $it->{diff} } ], ['field.mtbpro_flag'], '違うのは変えたフィールドだけ（重複しない）' );
+                my $e = MT->model('entry')->load( $with_cf->id );
+                is( $e->meta('field.mtbpro_flag'), 'off', '変えたフィールドが入った' );
+                like( $e->meta('field.mtbpro_note'), qr{href="/a\.jpg"}, 'ほかのフィールドは消えていない' );
+            },
+        },
+        {   note         => 'source が持たないカスタムフィールドは空にする（バックアップは空の値を書き出さない）',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $with_cf->id, title => 'with cf', authored_on => $with_cf->authored_on,
+                    status => $with_cf->status, text => $with_cf->text, modified_on => '20260406000000',
+                    'field.mtbpro_note' => '<form mt:asset-id="1"><a href="/a.jpg">a</a></form>' ) ),
+                since  => $since,
+                commit => 1,
+            },
+            config   => \%on,
+            complete => sub {
+                my $e = MT->model('entry')->load( $with_cf->id );
+                ok( !$e->meta('field.mtbpro_flag'), '送らなかったフィールドは空' );
+                like( $e->meta('field.mtbpro_note'), qr{href="/a\.jpg"}, '送ったフィールドはそのまま' );
+            },
+        },
+        {   note         => 'この口で書いた後に source がまた変わったら update（自分の書き込みを target の変更と取り違えない）',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $with_cf->id, title => 'with cf again', authored_on => $with_cf->authored_on,
+                    status => $with_cf->status, text => $with_cf->text, modified_on => '20260407000000',
+                    'field.mtbpro_note' => '<form mt:asset-id="1"><a href="/a.jpg">a</a></form>' ) ),
+                since  => $since,
+                commit => 1,
+            },
+            config   => \%on,
+            setup    => sub {
+                # 書いた後に target で編集されたら、そちらは守る（次のケース）ための前提: いまは書いたままの更新日時
+                is( MT->model('entry')->load( $with_cf->id )->modified_on, '20260406000000', '前に書いた更新日時のまま' );
+            },
+            complete => sub {
+                is( item( $_[1] )->{state}, 'update', '更新（bothChanged にしない）' );
+                is( MT->model('entry')->load( $with_cf->id )->title, 'with cf again', '書いた' );
+            },
+        },
+        {   note         => 'この口で書いた後に target で編集されたら守る',
+            path         => '/v7/objects/sync',
+            method       => 'POST',
+            is_superuser => 1,
+            params       => {
+                objects => objects( entry_src( $with_cf->id, title => 'source third', modified_on => '20260408000000' ) ),
+                since   => $since,
+                commit  => 1,
+            },
+            config   => \%on,
+            setup    => sub { _set( MT->model('entry')->load( $with_cf->id ), title => 'edited on target', modified_on => '20260409000000' ) },
+            complete => sub {
+                is( item( $_[1] )->{state}, 'bothChanged', '両方で変わった' );
+                is( MT->model('entry')->load( $with_cf->id )->title, 'edited on target', '守った' );
             },
         },
         {   note         => 'target で since の後に変わったものは書かない',
