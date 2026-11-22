@@ -36,6 +36,8 @@ sub _ldap_auth { ( MT->config->AuthenticationModule || 'MT' ) =~ /\ALDAP\b/ ? 1 
 
 # Enterprise.pack の設定は、LDAP でないときは常に偽を返す
 sub _eum { enterprise() && _ldap_auth() && MT->config->ExternalUserManagement  ? 1 : 0 }
+# LDAP の同期ができる設定か（endpointPolicy の ldapSync・前提の ldap）
+sub ldap_sync { _eum() }
 sub _egm { enterprise() && _ldap_auth() && MT->config->ExternalGroupManagement ? 1 : 0 }
 
 sub _has_attr {

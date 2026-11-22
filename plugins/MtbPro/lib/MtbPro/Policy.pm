@@ -59,6 +59,73 @@ our @GROUPS = (
 # 閉じられないもの。監査ログを読む口（運用でこそ要る）と、この設定を読む口（なぜ断られたかを知るため）。
 our %ALWAYS = map { $_ => 1 } qw(list_audit_logs get_audit_log get_endpoint_policy);
 
+# エンドポイントごとの前提（プラグインの設定の開け閉めのほか）。endpointPolicy が、呼んだ人がいま使えるかを
+# まとめて返すためのもの。**ハンドラが実際に断る条件と同じにする**（ハンドラの require_* を足したらここも足す。
+# 88_catalog.t が、usable: false のものを実際に呼んで断られることを確かめる）。
+#   superuser       システム管理者だけ（require_superuser。スイッチの require_switch も先にこれを見る）
+#   switch:<名前>   重要なスイッチ（MtbPro::Util::%SWITCHES）が ON であること
+#   enterprise      Enterprise.pack（Movable Type Advanced）
+#   ldap            AuthenticationModule LDAP と ExternalUserManagement 1（同期）
+#   sitePermission  サイトの権限（記事の編集・アセットの編集・カスタムブロック・テーマの書き出し）。サイトごとに
+#                   違うので、ここでは判断しない（システム管理者なら常に満たす）
+our %REQUIRES = (
+    get_theme_export_settings    => [qw(sitePermission)],
+    update_theme_export_settings => [qw(sitePermission)],
+    list_block_editor_blocks     => [qw(sitePermission)],
+    get_block_editor_block       => [qw(sitePermission)],
+    create_block_editor_block    => [qw(sitePermission)],
+    update_block_editor_block    => [qw(sitePermission)],
+    delete_block_editor_block    => [qw(sitePermission)],
+    update_entry_author          => [qw(sitePermission)],
+    update_page_author           => [qw(sitePermission)],
+    replace_asset                => [qw(sitePermission)],
+    issue_api_password           => [],    # 自分の分は誰でも。ほかの人の分はプロフィールを編集できる人
+    get_site_data_api            => [qw(superuser)],
+    update_site_data_api         => [qw(superuser)],
+    get_directory                => [qw(superuser)],
+    export_users_bulk            => [qw(superuser)],
+    import_users_bulk            => [qw(superuser enterprise)],
+    synchronize_directory        => [qw(superuser enterprise ldap)],
+    upload_theme_file            => [qw(superuser switch:file_upload)],
+    upload_site_file             => [qw(superuser switch:file_upload)],
+    delete_site_file             => [qw(superuser switch:file_upload)],
+    sync_objects                 => [qw(superuser switch:object_sync)],
+    restore_asset_file           => [qw(superuser switch:object_sync switch:file_upload)],
+    list_audit_logs              => [qw(superuser)],
+    get_audit_log                => [qw(superuser)],
+    get_endpoint_policy          => [],
+);
+
+# 呼んだ人がいま、その前提を満たしているか（sitePermission は判断しないので満たしたことにする）。
+sub _meets {
+    my ( $req, $user ) = @_;
+    return $user && $user->is_superuser ? 1 : 0 if $req eq 'superuser';
+    return MtbPro::Util::switch_state($1)->{enabled} ? 1 : 0 if $req =~ /\Aswitch:(\w+)\z/;
+    if ( $req eq 'enterprise' || $req eq 'ldap' ) {
+        require MtbPro::DataAPI::Directory;
+        return $req eq 'enterprise' ? MtbPro::DataAPI::Directory::enterprise() : MtbPro::DataAPI::Directory::ldap_sync();
+    }
+    1;
+}
+
+# 1本ぶんの判定。blockedBy は断られる理由をすべて（関所で見る順: setting → user → 前提の順）。
+sub item_of {
+    my ( $id, $user ) = @_;
+    my $allowed  = is_allowed($id);
+    my $requires = $REQUIRES{$id} || [];
+    my @blocked;
+    push @blocked, 'setting' unless $allowed;
+    push @blocked, 'user' unless $ALWAYS{$id} || user_allowed($user);
+    push @blocked, grep { !_meets( $_, $user ) } @$requires;
+    +{  id        => $id,
+        group     => group_of($id) || 'always',
+        allowed   => $allowed ? \1 : \0,
+        usable    => @blocked ? \0 : \1,
+        blockedBy => \@blocked,
+        requires  => [@$requires],
+    };
+}
+
 # 運用に入るときのおすすめ（読み取りとコンテンツ）。
 our @RECOMMENDED = qw(read content);
 
@@ -166,12 +233,18 @@ sub get_endpoint_policy {
     my ( $app, $endpoint ) = @_;
     my $restricted = restricted();
     my %rec = map { $_ => 1 } @RECOMMENDED;
-    my @items;
-    for my $g (@GROUPS) {
-        push @items, map { +{ id => $_, group => $g->{id}, allowed => is_allowed($_) ? \1 : \0 } } @{ $g->{endpoints} };
-    }
-    push @items, map { +{ id => $_, group => 'always', allowed => \1 } } sort keys %ALWAYS;
-    +{  restricted   => $restricted ? \1 : \0,
+    my $user = $app->user;
+    my @items = map { item_of( $_, $user ) } ( map { @{ $_->{endpoints} } } @GROUPS ), sort keys %ALWAYS;
+    my $p = plugin();
+    require MtbPro::DataAPI::Directory;
+    +{  # 入っている MtbPro の版（拡張 mtb-pro の requires.mtPlugin.version と比べる）
+        version      => $p ? $p->version : undef,
+        # 呼んだ人（usable の判定はこの人について）
+        you          => +{ name => $user ? $user->name : undef, superuser => $user && $user->is_superuser ? \1 : \0 },
+        enterprise   => MtbPro::DataAPI::Directory::enterprise() ? \1 : \0,
+        ldapSync     => MtbPro::DataAPI::Directory::ldap_sync() ? \1 : \0,
+        usableCount  => scalar( grep { ${ $_->{usable} } } @items ),
+        restricted   => $restricted ? \1 : \0,
         fileUpload   => MtbPro::Util::switch_state('file_upload')->{enabled} ? \1 : \0,
         objectSync   => MtbPro::Util::switch_state('object_sync')->{enabled} ? \1 : \0,
         # 使えるユーザーを絞っているか、呼んだ人が使えるか（名簿そのものは出さない）

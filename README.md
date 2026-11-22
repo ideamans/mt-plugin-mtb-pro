@@ -20,7 +20,7 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | LDAP と同期し、変わったものを返す | `POST /directory/synchronize` | システム管理者・**Movable Type Advanced** |
 | 利用者を行で書き出す（UTF-8） | `GET /users/bulk`（`output=csv` で CSV） | システム管理者 |
 | 利用者を一括で登録・更新・削除（行ごとの結果） | `POST /users/bulk`（`users` の JSON か `file` の CSV、`validateOnly`） | システム管理者・**Movable Type Advanced** |
-| どのエンドポイントが開いているか | `GET /endpointPolicy` | サインインしている人 |
+| いま何が使えるか（カタログ。版・開け閉め・スイッチ・権限・Enterprise.pack をまとめた `usable` と理由の `blockedBy`） | `GET /endpointPolicy` | サインインしている人 |
 | **移行**: ID・作成日・更新日・作成者を保ったまま書き込む（比べてから書く。消さない） | `POST /objects/sync` | システム管理者＋移行のスイッチ |
 | **移行**: アセットのファイルを所定の場所に置く（アセットは保存しない） | `POST /sites/:site_id/assets/:asset_id/restoreFile` | システム管理者＋移行のスイッチ＋ファイルの書き込みのスイッチ |
 
@@ -81,6 +81,10 @@ MtbPro には危険な操作が含まれるので、**入れただけでは何�
 - 禁止したエンドポイントを呼び出すと **403**（`This endpoint (…) is turned off in the MtbPro plugin settings`）。呼び出しは監査ログに記録される
 - **Data API から許可・禁止を変更する手段は無い**。API の認証情報を持つエージェントが自分で許可できないように、意図的に用意していない
 - 監査ログを取得する2本と `GET /endpointPolicy` は禁止できない
+- `GET /endpointPolicy` は**いま何が使えるかのカタログ**（0.7 から）。`version`（入っている MtbPro の版）と、
+  エンドポイントごとに `usable`（設定・名簿・システム管理者か・スイッチ・Enterprise.pack・LDAP をすべて合わせて呼べるか）、
+  `blockedBy`（断られる理由をすべて: `setting` `user` `superuser` `switch:file_upload` `switch:object_sync` `enterprise` `ldap`）、
+  `requires`（前提）を返す。サイトごとの権限（`sitePermission`）は呼ぶときに見るので、ここでは判断しない
 - 設定画面の「初期化」は設定を削除するため、**既定（何も許可しない）に戻る**
 - 許可は「チェックしたもの」として保存するため、**運用時の設定にした後でバージョンアップにより追加されたエンドポイントは禁止のまま**
 - 制限できるのは MtbPro のエンドポイントのみ。本体の `pre_run_data_api` は実行を中断できないため、MT 本体のエンドポイントはこのプラグインでは禁止できない。

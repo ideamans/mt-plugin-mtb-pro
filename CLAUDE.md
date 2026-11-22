@@ -36,6 +36,9 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
 
 ## 守ること
 
+- **ハンドラに `require_*`（システム管理者・スイッチ・Enterprise.pack・LDAP）を足したら、`Policy.pm` の `%REQUIRES` も直す。**
+  `endpointPolicy` の `usable` / `blockedBy` はこの表から作る。`t/88_catalog.t` が「usable: false と言ったものは実際に断られる」を
+  状態ごとに総当たりし、表が全エンドポイントを持つことも見る
 - **エンドポイントを足したら、config.yaml では `handler: '$MtbPro::MtbPro::Policy::run'` と
   `mtbpro_handler:`（本来のハンドラ）の2行で書き、`Policy.pm` の `@GROUPS` のどれかの段に入れる。**
   入れ忘れると運用時に閉じたまま開けられない（`t/80_policy.t` が落ちる）。段は危なさで選ぶ。

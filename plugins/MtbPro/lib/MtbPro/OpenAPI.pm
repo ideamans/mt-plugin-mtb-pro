@@ -235,8 +235,8 @@ $SPECS{get_audit_log} = _spec(
 
 $SPECS{get_endpoint_policy} = _spec(
     tags        => ['MtbPro'],
-    summary     => 'Retrieve which MtbPro endpoints are open',
-    description => 'Whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, migration, always), and the two switches (fileUpload, objectSync; switches[].forcedBy is config when mt-config.cgi or the environment forces it) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
+    summary     => 'Retrieve which MtbPro endpoints are open and usable',
+    description => 'A catalog of what the caller can use now. version is the installed MtbPro; you is the caller (name, superuser); enterprise and ldapSync tell whether Enterprise.pack and LDAP synchronization are set up. Each item has usable (every condition together: the plugin settings, the user list, being a system administrator, the switches, Enterprise.pack, LDAP), blockedBy (all reasons it would be refused: setting, user, superuser, switch:file_upload, switch:object_sync, enterprise, ldap) and requires (its preconditions; sitePermission is checked per site at call time and is not judged here). Also whether the MtbPro endpoints are restricted (restricted), and for each endpoint its group (read, content, files, access, migration, always), and the two switches (fileUpload, objectSync; switches[].forcedBy is config when mt-config.cgi or the environment forces it) and whether it is allowed. A closed endpoint answers 403. Which ones are open is chosen in the admin screen (System > Plugins > MtbPro > Settings); there is no endpoint to change it. This endpoint and the audit log are always open.',
     permissions => '- any signed-in user',
 );
 

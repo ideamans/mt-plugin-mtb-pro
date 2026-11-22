@@ -1,7 +1,7 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.6.0
+version: 0.7.0
 description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
