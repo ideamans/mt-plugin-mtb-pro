@@ -29,6 +29,126 @@ my $other  = user_with( 'mtbpro_other',  $blog->id, qw(create_post) );
 my $system = MT->model('blog')->new;
 $system->id(0);
 
+# ユーザーの管理の権限（edit_other_profile）を持つが、システム管理者ではない人
+my $manager = MT::Test::Permission->make_author( name => 'mtbpro_manager', nickname => 'mtbpro_manager nick' );
+$manager->can_manage_users_groups(1);
+$manager->save or die $manager->errstr;
+# システム管理者（発行される側）
+my $admin = MT::Test::Permission->make_author( name => 'mtbpro_admin', nickname => 'mtbpro_admin nick' );
+$admin->is_superuser(1);
+$admin->save or die $admin->errstr;
+# 無効のユーザー（発行される側）
+my $disabled = MT::Test::Permission->make_author( name => 'mtbpro_disabled', nickname => 'mtbpro_disabled nick' );
+$disabled->status( MT::Author::INACTIVE() );
+$disabled->save or die $disabled->errstr;
+
+my $ENV_NAME = 'MTBPRO_ENABLE_API_PASSWORD_ISSUE';
+my $off      = qr/Issuing Web Services Passwords is disabled.*MTBPRO_ENABLE_API_PASSWORD_ISSUE=1/;
+
+# ---- 既定では使えない（環境変数で開けたときだけ）。管理画面で「すべて許可」でも、MtbProAllowAll でも開かない ----
+delete $ENV{$ENV_NAME};
+test_data_api(
+    [   {   note         => '既定: システム管理者が自分の分でも断る',
+            path         => '/v7/users/me/apiPassword/issue',
+            method       => 'POST',
+            is_superuser => 1,
+            code         => 403,
+            error        => $off,
+        },
+        {   note      => '既定: 一般の利用者の自分の分も断る（パスワードは変わらない）',
+            path      => '/v7/users/me/apiPassword/issue',
+            method    => 'POST',
+            author_id => $writer->id,
+            setup     => sub { $_[0]{before} = MT->model('author')->load( $writer->id )->api_password },
+            code      => 403,
+            error     => $off,
+            complete  => sub { is( MT->model('author')->load( $writer->id )->api_password, $_[0]{before}, '変わっていない' ) },
+        },
+        {   note         => '1 以外の値（0）では開かない',
+            path         => '/v7/users/me/apiPassword/issue',
+            method       => 'POST',
+            setup        => sub { $ENV{$ENV_NAME} = '0' },
+            is_superuser => 1,
+            code         => 403,
+            error        => $off,
+        },
+        {   note         => '1 以外の値（true）では開かない',
+            path         => '/v7/users/me/apiPassword/issue',
+            method       => 'POST',
+            setup        => sub { $ENV{$ENV_NAME} = 'true' },
+            is_superuser => 1,
+            code         => 403,
+            error        => $off,
+        },
+        {   note         => 'endpointPolicy は使えないと言う',
+            path         => '/v7/endpointPolicy',
+            method       => 'GET',
+            setup        => sub { delete $ENV{$ENV_NAME} },
+            is_superuser => 1,
+            complete     => sub {
+                my $res = body_of( $_[1] );
+                ok( !$res->{apiPasswordIssue}, 'apiPasswordIssue は false' );
+                my ($it) = grep { $_->{id} eq 'issue_api_password' } @{ $res->{items} };
+                ok( !$it->{usable}, 'usable は false' );
+                is_deeply( $it->{blockedBy}, ['env:MTBPRO_ENABLE_API_PASSWORD_ISSUE'], '理由は環境変数' );
+            },
+        },
+    ]
+);
+
+# ---- 環境変数で開けたとき ----
+$ENV{$ENV_NAME} = '1';
+
+test_data_api(
+    [   {   note         => '開けると endpointPolicy は使えると言う',
+            path         => '/v7/endpointPolicy',
+            method       => 'GET',
+            is_superuser => 1,
+            complete     => sub {
+                my $res = body_of( $_[1] );
+                ok( $res->{apiPasswordIssue}, 'apiPasswordIssue は true' );
+                my ($it) = grep { $_->{id} eq 'issue_api_password' } @{ $res->{items} };
+                ok( $it->{usable}, 'usable は true' );
+            },
+        },
+        {   note      => 'ユーザーの管理の権限があっても、システム管理者の分は断る（なりすましで昇格させない）',
+            path      => '/v7/users/:user_id/apiPassword/issue',
+            method    => 'POST',
+            setup     => sub { $_[0]{user} = $admin; $_[0]{before} = MT->model('author')->load( $admin->id )->api_password },
+            author_id => $manager->id,
+            code      => 403,
+            error     => qr/Only a system administrator can issue a Web Services Password for a system administrator/,
+            complete  => sub { is( MT->model('author')->load( $admin->id )->api_password, $_[0]{before}, 'システム管理者のパスワードは変わらない' ) },
+        },
+        {   note      => 'ユーザーの管理の権限があっても、初期データのシステム管理者（ID 1）の分は断る',
+            path      => '/v7/users/:user_id/apiPassword/issue',
+            method    => 'POST',
+            setup     => sub { $_[0]{user} = MT->model('author')->load(1) },
+            author_id => $manager->id,
+            code      => 403,
+            error     => qr/for a system administrator/,
+        },
+        {   note      => 'ユーザーの管理の権限があっても、無効のユーザーの分は断る',
+            path      => '/v7/users/:user_id/apiPassword/issue',
+            method    => 'POST',
+            setup     => sub { $_[0]{user} = $disabled },
+            author_id => $manager->id,
+            code      => 403,
+            error     => qr/for a disabled user/,
+        },
+        {   note      => 'ユーザーの管理の権限があれば、一般の利用者の分は発行できる（管理画面と同じ）',
+            path      => '/v7/users/:user_id/apiPassword/issue',
+            method    => 'POST',
+            setup     => sub { $_[0]{user} = $other },
+            author_id => $manager->id,
+            complete  => sub {
+                my $res = body_of( $_[1] );
+                ok( MT->model('author')->load( $other->id )->is_valid_api_password( $res->{apiPassword} ), '新しい値で通る' );
+            },
+        },
+    ]
+);
+
 test_data_api(
     [   {   note      => '自分の分を発行する（me）',
             path      => '/v7/users/me/apiPassword/issue',
@@ -128,6 +248,20 @@ test_data_api(
             site      => $blog,
             author_id => $writer->id,
             code      => 403,
+        },
+    ]
+);
+
+# MtbProAllowAll（すべてを許可）でも開かない（config は後のケースにも残るので最後に置く）
+delete $ENV{$ENV_NAME};
+test_data_api(
+    [   {   note         => 'MtbProAllowAll でも開かない',
+            path         => '/v7/users/me/apiPassword/issue',
+            method       => 'POST',
+            is_superuser => 1,
+            config       => { MtbProAllowAll => 1 },
+            code         => 403,
+            error        => $off,
         },
     ]
 );

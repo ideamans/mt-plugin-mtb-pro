@@ -44,6 +44,7 @@ my %REFUSAL = (
     switch     => [ 403, qr/is disabled/ ],
     enterprise => [ 409, qr/needs Enterprise\.pack/ ],
     ldap       => [ 409, qr/ExternalUserManagement/ ],
+    env        => [ 403, qr/MTBPRO_ENABLE_API_PASSWORD_ISSUE=1/ ],
 );
 
 sub items_of { +{ map { $_->{id} => $_ } @{ $_[0]{items} } } }
@@ -120,6 +121,8 @@ check_state(
         is_deeply( $it->{import_users_bulk}{blockedBy}, ['enterprise'], 'Enterprise.pack が要る' );
         is_deeply( $it->{synchronize_directory}{blockedBy}, [ 'enterprise', 'ldap' ], 'Enterprise.pack と LDAP' );
         ok( $it->{update_entry_author}{usable}, 'サイトの権限はシステム管理者なら満たす' );
+        is_deeply( $it->{issue_api_password}{blockedBy}, ['env:MTBPRO_ENABLE_API_PASSWORD_ISSUE'], 'Webサービスパスワードの発行は環境変数が要る（既定 OFF）' );
+        ok( !$res->{apiPasswordIssue}, 'apiPasswordIssue は false' );
         is_deeply( $it->{update_entry_author}{requires}, ['sitePermission'], '前提にサイトの権限' );
     },
 );
@@ -135,7 +138,7 @@ check_state(
         is_deeply( $it->{list_audit_logs}{blockedBy},   ['superuser'], '監査ログもシステム管理者だけ' );
         is_deeply( $it->{upload_site_file}{blockedBy}, [ 'superuser', 'switch:file_upload' ], '理由はすべて' );
         ok( $it->{update_entry_author}{usable}, 'サイトの権限で決まるものは使える（サイトごとの権限は呼ぶときに見る）' );
-        ok( $it->{issue_api_password}{usable},  '自分の Webサービスパスワード' );
+        is_deeply( $it->{issue_api_password}{blockedBy}, ['env:MTBPRO_ENABLE_API_PASSWORD_ISSUE'], 'Webサービスパスワードは既定では発行できない' );
     },
 );
 
@@ -153,8 +156,20 @@ check_state(
     },
 );
 
-# ---- スイッチを mt-config.cgi で ON（test_data_api の config は後のケースにも残るので最後に置く） ----
+# ---- Webサービスパスワードの発行を環境変数で開ける ----
 open_endpoints();
+$ENV{MTBPRO_ENABLE_API_PASSWORD_ISSUE} = '1';
+check_state(
+    name  => '発行を開けた一般の利用者',
+    check => sub {
+        my ( $res, $it ) = @_;
+        ok( $res->{apiPasswordIssue}, 'apiPasswordIssue は true' );
+        ok( $it->{issue_api_password}{usable}, '自分の Webサービスパスワード（相手ごとの条件は呼ぶときに見る）' );
+    },
+);
+delete $ENV{MTBPRO_ENABLE_API_PASSWORD_ISSUE};
+
+# ---- スイッチを mt-config.cgi で ON（test_data_api の config は後のケースにも残るので最後に置く） ----
 check_state(
     name      => 'スイッチ ON',
     superuser => 1,

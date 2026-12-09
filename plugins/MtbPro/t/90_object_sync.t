@@ -449,6 +449,46 @@ test_data_api(
     ]
 );
 
+# ---- ID・値に条件（ハッシュ・配列）を混ぜさせない ----
+# ID や値は load() の条件と column() にそのまま渡る。Data::ObjectDriver は { op => ..., value => ... } の op を SQL に
+# 連結するので、ハッシュが通ると SQL を差し込める。下見（commit なし）でも断る
+my $inject = { op => '= 1 OR 1=1 --', value => 'x' };
+my @bad_input = (
+    [ 'id がハッシュ',                   { %{ entry_src(91101) }, id => $inject },                                       qr/Unknown id/ ],
+    [ 'id が数字でない',                 { %{ entry_src(91102) }, id => '1 OR 1=1' },                                    qr/Unknown id/ ],
+    [ 'id が 0 で始まる',                { %{ entry_src(91103) }, id => '0123' },                                        qr/Unknown id/ ],
+    [ 'values の値がハッシュ（blog_id）', entry_src( 91104, blog_id => $inject ),                                        qr/values\.blog_id must be a string/ ],
+    [ 'values の値が配列（author_id）',   entry_src( 91105, author_id => [1] ),                                            qr/values\.author_id must be a string/ ],
+    [ 'categories の id がハッシュ',      entry_src( 91106, categories => [ { id => $inject } ] ),                         qr/categories: invalid id/ ],
+    [ 'categories の id が数字でない',    entry_src( 91107, categories => [ { id => '1 OR 1=1' } ] ),                      qr/categories: invalid id/ ],
+    [ 'categories が配列でない',          entry_src( 91108, categories => { id => 1 } ),                                   qr/categories must be an array/ ],
+    [ 'assets の id がハッシュ',          { %{ entry_src(91109) }, assets => [ { id => $inject } ] },                      qr/assets: invalid id/ ],
+    [ 'assets の id が配列',              { %{ entry_src(91110) }, assets => [ { id => [1] } ] },                          qr/assets: invalid id/ ],
+    [ 'tags にハッシュ',                  entry_src( 91111, tags => [$inject] ),                                           qr/tags must be an array of strings/ ],
+);
+test_data_api(
+    [   map {
+            my ( $note, $obj, $err ) = @$_;
+            map {
+                my $commit = $_;
+                +{  note         => "断る: $note" . ( $commit ? '（書く）' : '（下見）' ),
+                    path         => '/v7/objects/sync',
+                    method       => 'POST',
+                    is_superuser => 1,
+                    params       => { objects => objects($obj), since => $since, ( $commit ? ( commit => 1 ) : () ) },
+                    config       => \%on,
+                    complete     => sub {
+                        my $it = item( $_[1] );
+                        is( $it->{state}, 'error', 'エラー' );
+                        like( $it->{error}, $err, '理由' );
+                        ok( !MT->model('entry')->load( { id => [ 91101 .. 91111 ] } ), '作っていない' );
+                    },
+                }
+            } ( 0, 1 )
+        } @bad_input
+    ]
+);
+
 # 出力先に MT のテンプレートタグ（正規表現の \ を含む）を書いたアーカイブマッピングは書ける（実際の移行データにある形）
 test_data_api(
     [   {   note         => 'file_template のテンプレートタグ（\ を含む）は断らない',

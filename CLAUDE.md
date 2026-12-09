@@ -44,6 +44,13 @@ Movable Type の Data API に「管理画面でしかできなかった操作」
   入れ忘れると運用時に閉じたまま開けられない（`t/80_policy.t` が落ちる）。段は危なさで選ぶ。
   本体の `pre_run_data_api` は戻り値を見ないので、コールバックでは止められない
 - **開け閉めの設定を変える口を Data API に作らない**（エージェントが自分で開けられてしまう）
+- **Webサービスパスワードの発行（`issue_api_password`）は既定で無効**（2026-12 のセキュリティレビュー）。MT のプロセスの環境変数
+  `MTBPRO_ENABLE_API_PASSWORD_ISSUE=1` でだけ動く（管理画面・mt-config.cgi・`MtbProAllowAll` では開かない）。`%REQUIRES` では
+  `env:<名前>`。開けても、システム管理者でない人はシステム管理者と無効のユーザーの分を発行できない（ユーザーの管理の権限からの昇格を防ぐ）。
+  テストでこのエンドポイントを呼ぶときは `$ENV{MTBPRO_ENABLE_API_PASSWORD_ISSUE} = '1'`
+- **利用者の JSON から取った値を `load()` の条件や `column()` に渡す前に、型を見る。** ハッシュが混ざると
+  Data::ObjectDriver が `{ op => ..., value => ... }` の `op` を SQL に連結する（SQL を差し込める）。ID は `\A[1-9]\d*\z`、
+  値は ref でないことを確かめる（`Theme.pm` の `settings`・`ObjectSync.pm` の `_check_input`）。本体が後で読む設定に保存するものも同じ
 - **既定は安全側**（0.6〜）。入れただけでは何も使えない。開けるのは `MtbProAllowAll`（インフラ・AI のテスト用）・
   個別のスイッチ（インフラ）・管理画面の3つ。テストは `MtbProTest::open_endpoints` で「すべて許可」にしてから書く
 - **禁止したものはどうやっても通らないこと**がこのプラグインの値打ち。担保しているテスト: 全エンドポイントが関所

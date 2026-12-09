@@ -109,13 +109,12 @@ sub sync_objects {
 sub _sync_one {
     my ( $app, $src, $since, $prefer, $force, $commit ) = @_;
     die "Each object needs a type and an id.\n" unless ref $src eq 'HASH' && $src->{type} && $src->{id};
+    _check_input($src);
     my $type = $src->{type};
     my $id   = $src->{id};
-    die "Unknown id: $id\n" unless $id =~ /\A[1-9][0-9]*\z/;
     my $base = $BASE{$type} or die "This type cannot be synced: $type\n";
     my $model = MT->model($type) or die "No such model on this MT: $type\n";
     my $values = $src->{values} || {};
-    die "values must be an object.\n" unless ref $values eq 'HASH';
 
     my $out = { type => $type, id => $id + 0 };
     my $bmodel = MT->model($base);
@@ -245,6 +244,50 @@ sub _sync_one {
     $out;
 }
 
+# 送られた1件の形を検査する。ID や値は load() の条件と column() にそのまま渡るので、ハッシュや配列が混ざると
+# 条件として解釈される（Data::ObjectDriver は { op => ..., value => ... } の op を SQL に連結する）。
+# ID は正の整数の文字列、values の値・タグは文字列（か null）だけを通す。関係（categories・assets）は
+# [{id, primary|embedded}] の形だけ
+sub _check_input {
+    my ($src) = @_;
+    my $is_id = sub { my ($v) = @_; defined $v && !ref $v && $v =~ /\A[1-9][0-9]*\z/ };
+    my $plain = sub { my ($v) = @_; !ref $v };
+    die "type must be a string.\n" if ref $src->{type};
+    die "Unknown id: $src->{id}\n" unless $is_id->( $src->{id} );
+    if ( exists $src->{values} && defined $src->{values} ) {
+        die "values must be an object.\n" unless ref $src->{values} eq 'HASH';
+        for my $k ( sort keys %{ $src->{values} } ) {
+            die "values.$k must be a string, a number or null (not an object or an array).\n"
+                unless $plain->( $src->{values}{$k} );
+        }
+    }
+    if ( defined $src->{tags} ) {
+        die "tags must be an array of strings.\n"
+            unless ref $src->{tags} eq 'ARRAY' && !grep { !defined || ref } @{ $src->{tags} };
+    }
+    for my $rel ( [ categories => 'primary' ], [ assets => 'embedded' ] ) {
+        my ( $name, $flag ) = @$rel;
+        next unless defined $src->{$name};
+        die "$name must be an array of objects.\n" unless ref $src->{$name} eq 'ARRAY';
+        for my $p ( @{ $src->{$name} } ) {
+            die "Each of $name must be an object with an id.\n" unless ref $p eq 'HASH';
+            die "$name: invalid id: " . ( defined $p->{id} && !ref $p->{id} ? $p->{id} : '(not a number)' ) . "\n"
+                unless $is_id->( $p->{id} );
+            die "$name: $flag must be true or false.\n" unless $plain->( $p->{$flag} ) || _is_json_bool( $p->{$flag} );
+        }
+    }
+    if ( defined $src->{file} ) {
+        die "file must be an object.\n" unless ref $src->{file} eq 'HASH';
+        die "file.sha256 must be a string.\n" if ref $src->{file}{sha256};
+    }
+    1;
+}
+
+sub _is_json_bool {
+    my ($v) = @_;
+    ref $v && ( ref $v eq 'JSON::PP::Boolean' || ref $v eq 'Types::Serialiser::Boolean' || ref $v eq 'JSON::XS::Boolean' );
+}
+
 # ファイルの置き場所になる値を検査する。アセットの file_path は restore_asset_file が書く先になり、テンプレートの
 # outfile・アーカイブマッピングの file_template は再構築で書く先になる。ここを自由に書けると、サーバの任意の
 # ファイル（mt-config.cgi やプラグインの .pm）を上書きできてしまう。正規のアセットはサイト（%r）かアーカイブ（%a）の
@@ -279,6 +322,9 @@ sub _check_paths {
 # 親が無い・別サイトの親を指すものは書かない（ID がずれた参照を作らないため）
 sub _check_refs {
     my ( $model, $cols, $src ) = @_;
+    for my $k (qw(blog_id author_id)) {
+        die "$k must be a numeric ID: $cols->{$k}\n" if defined $cols->{$k} && $cols->{$k} ne '' && $cols->{$k} !~ /\A\d+\z/;
+    }
     if ( exists $cols->{blog_id} && $cols->{blog_id} ) {
         MT->model('blog')->load( $cols->{blog_id} ) or die "The site $cols->{blog_id} does not exist on the target.\n";
     }

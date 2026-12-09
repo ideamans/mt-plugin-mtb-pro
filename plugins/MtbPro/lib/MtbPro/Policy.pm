@@ -47,6 +47,7 @@ our @GROUPS = (
     {   id        => 'access',
         label     => 'Access and users',
         note      => 'Issues passwords, opens the Data API of a site, and registers, changes or deletes users. The most dangerous group.',
+        # issue_api_password は、ここで開けても環境変数 MTBPRO_ENABLE_API_PASSWORD_ISSUE=1 が無ければ動かない（既定 OFF）
         endpoints => [qw(issue_api_password update_site_data_api export_users_bulk import_users_bulk synchronize_directory)],
     },
     {   id        => 'migration',
@@ -66,6 +67,8 @@ our %ALWAYS = map { $_ => 1 } qw(list_audit_logs get_audit_log get_endpoint_poli
 #   switch:<名前>   重要なスイッチ（MtbPro::Util::%SWITCHES）が ON であること
 #   enterprise      Enterprise.pack（Movable Type Advanced）
 #   ldap            AuthenticationModule LDAP と ExternalUserManagement 1（同期）
+#   env:<名前>      MT のプロセスの環境変数 <名前> が 1 であること。管理画面・mt-config.cgi・MtbProAllowAll では
+#                   満たせない（いまは Webサービスパスワードの発行の MTBPRO_ENABLE_API_PASSWORD_ISSUE だけ。既定 OFF）
 #   sitePermission  サイトの権限（記事の編集・アセットの編集・カスタムブロック・テーマの書き出し）。サイトごとに
 #                   違うので、ここでは判断しない（システム管理者なら常に満たす）
 our %REQUIRES = (
@@ -79,7 +82,9 @@ our %REQUIRES = (
     update_entry_author          => [qw(sitePermission)],
     update_page_author           => [qw(sitePermission)],
     replace_asset                => [qw(sitePermission)],
-    issue_api_password           => [],    # 自分の分は誰でも。ほかの人の分はプロフィールを編集できる人
+    # 環境変数で開けたときだけ。自分の分は誰でも。ほかの人の分はプロフィールを編集できる人（システム管理者と
+    # 無効のユーザーの分はシステム管理者だけ。相手ごとに違うので、ここでは判断しない）
+    issue_api_password           => [qw(env:MTBPRO_ENABLE_API_PASSWORD_ISSUE)],
     get_site_data_api            => [qw(superuser)],
     update_site_data_api         => [qw(superuser)],
     get_directory                => [qw(superuser)],
@@ -101,6 +106,7 @@ sub _meets {
     my ( $req, $user ) = @_;
     return $user && $user->is_superuser ? 1 : 0 if $req eq 'superuser';
     return MtbPro::Util::switch_state($1)->{enabled} ? 1 : 0 if $req =~ /\Aswitch:(\w+)\z/;
+    return defined $ENV{$1} && $ENV{$1} eq '1' ? 1 : 0 if $req =~ /\Aenv:(\w+)\z/;
     if ( $req eq 'enterprise' || $req eq 'ldap' ) {
         require MtbPro::DataAPI::Directory;
         return $req eq 'enterprise' ? MtbPro::DataAPI::Directory::enterprise() : MtbPro::DataAPI::Directory::ldap_sync();
@@ -237,6 +243,7 @@ sub get_endpoint_policy {
     my @items = map { item_of( $_, $user ) } ( map { @{ $_->{endpoints} } } @GROUPS ), sort keys %ALWAYS;
     my $p = plugin();
     require MtbPro::DataAPI::Directory;
+    require MtbPro::DataAPI::Access;
     +{  # 入っている MtbPro の版（拡張 mtb-pro の requires.mtPlugin.version と比べる）
         version      => $p ? $p->version : undef,
         # 呼んだ人（usable の判定はこの人について）
@@ -247,6 +254,8 @@ sub get_endpoint_policy {
         restricted   => $restricted ? \1 : \0,
         fileUpload   => MtbPro::Util::switch_state('file_upload')->{enabled} ? \1 : \0,
         objectSync   => MtbPro::Util::switch_state('object_sync')->{enabled} ? \1 : \0,
+        # Webサービスパスワードの発行（環境変数 MTBPRO_ENABLE_API_PASSWORD_ISSUE=1 のときだけ。既定 OFF）
+        apiPasswordIssue => MtbPro::DataAPI::Access::api_password_issue_enabled() ? \1 : \0,
         # 使えるユーザーを絞っているか、呼んだ人が使えるか（名簿そのものは出さない）
         usersRestricted => users_restricted() ? \1 : \0,
         allowAll        => MtbPro::Util::allow_all() ? \1 : \0,

@@ -12,20 +12,60 @@ use warnings;
 use MT::Log;
 use MtbPro::Util qw(require_superuser bool);
 
-# 管理画面と同じ条件: 本人か、他人のプロフィールを編集できる人。
+# 既定では使えない（2026-12 のセキュリティレビュー）。サーバの環境変数 MTBPRO_ENABLE_API_PASSWORD_ISSUE=1 を
+# MT のプロセスに渡したときだけ動く。管理画面の設定・mt-config.cgi・MtbProAllowAll・Data API では開けられない。
+# Webサービスパスワードは Data API にサインインする鍵そのもので、発行できる人が他人になりすませるため。
+#
+# 開けたときの条件: 本人か、他人のプロフィールを編集できる人（管理画面と同じ）。ただしシステム管理者でない人は、
+# システム管理者と無効のユーザーの分を発行できない（管理画面の条件のままだと、ユーザーの管理の権限を持つ人が
+# システム管理者のパスワードを発行して、システム管理者になれてしまう）。
 # 発行した値は応答で1度だけ返す。MT にも平文では残らない（ログにも書かない）。
+our $ENABLE_ENV = 'MTBPRO_ENABLE_API_PASSWORD_ISSUE';
+
+sub api_password_issue_enabled {
+    my $v = $ENV{$ENABLE_ENV};
+    defined $v && $v eq '1' ? 1 : 0;
+}
+
+sub require_api_password_issue {
+    my ($app) = @_;
+    return 1 if api_password_issue_enabled();
+    $app->error(
+        "Issuing Web Services Passwords is disabled. The server administrator can turn it on by setting the environment variable $ENABLE_ENV=1 for the MT process; it cannot be turned on in the admin screen or through the Data API.",
+        403
+    );
+}
+
+# 相手がシステム管理者か。is_superuser に加えて、保存されたシステムの権限（administer）も直接見る
+# （is_superuser はキャッシュを持ち、テストでは差し替えられる。どちらかが真ならシステム管理者として扱う）
+sub _is_sysadmin {
+    my ($author) = @_;
+    return 1 if $author->is_superuser;
+    my $perm = MT->model('permission')->load( { author_id => $author->id, blog_id => 0 } ) or return 0;
+    $perm->can_administer ? 1 : 0;
+}
+
 sub issue_api_password {
     my ( $app, $endpoint ) = @_;
+    require_api_password_issue($app) or return;
     my $user    = $app->user;
     my $dest_id = $app->param('user_id');
     $dest_id = $user->id if defined $dest_id && $dest_id eq 'me';
     return $app->error( 'User not found', 404 ) unless defined $dest_id && $dest_id =~ /\A\d+\z/;
 
+    my $is_me = $user->id == $dest_id ? 1 : 0;
     return $app->error( 'Do not have permission to issue a Web Services Password for this user.', 403 )
-        unless $user->id == $dest_id || $user->is_superuser || $user->can_do('edit_other_profile');
+        unless $is_me || $user->is_superuser || $user->can_do('edit_other_profile');
 
     my $dest = MT->model('author')->load( { id => $dest_id, type => MT::Author::AUTHOR() } )
         or return $app->error( 'User not found', 404 );
+
+    unless ( $is_me || $user->is_superuser ) {
+        return $app->error( 'Only a system administrator can issue a Web Services Password for a system administrator.', 403 )
+            if _is_sysadmin($dest);
+        return $app->error( 'Only a system administrator can issue a Web Services Password for a disabled user.', 403 )
+            unless ( $dest->status || 0 ) == MT::Author::ACTIVE();
+    }
 
     require MT::Util::UniqueID;
     my $password = MT::Util::UniqueID::create_api_password();

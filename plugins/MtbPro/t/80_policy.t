@@ -19,6 +19,8 @@ use MtbProTest qw(user_with body_of);
 use MtbPro::Policy;
 
 $test_env->prepare_fixture('db_data');
+# Webサービスパスワードの発行は、環境変数で開けたときだけ動く（既定 OFF）。ここでは関所を確かめるので開けておく
+$ENV{MTBPRO_ENABLE_API_PASSWORD_ISSUE} = '1';
 
 my $blog   = MT->model('blog')->load(1);
 my $writer = user_with( 'mtbpro_policy_writer', $blog->id, qw(create_post) );

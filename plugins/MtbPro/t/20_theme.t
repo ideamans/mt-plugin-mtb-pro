@@ -177,6 +177,46 @@ test_data_api(
             code         => 400,
             error        => qr/Unknown exporter/,
         },
+        {   note         => '書き出し設定: settings で ID を入れる（文字列の配列で保存）',
+            path         => '/v7/sites/:site_id/themeExportSettings',
+            method       => 'PUT',
+            site         => $blog,
+            is_superuser => 1,
+            params       => { settings => '{"template_set":{"template_set_export_ids":["1",2]},"core":{"theme_name":"x"}}' },
+            complete     => sub {
+                my $saved = MT->model('blog')->load( $blog->id )->theme_export_settings;
+                is_deeply( $saved->{template_set}{template_set_export_ids}, [ 1, 2 ], 'ID の配列' );
+                is_deeply( $saved->{core}{theme_name}, ['x'], '1つの値は配列にする' );
+                is( $saved->{blog_static_files}{static_directories}[0], "css\njs", '書かなかったエクスポーターは残る' );
+            },
+        },
+        # 値は本体の書き出しで load({ id => ... }) の条件にそのまま使われる。ハッシュが通ると op が SQL に連結される
+        (   map {
+                my ( $note, $settings, $error ) = @$_;
+                +{  note         => "書き出し設定: 断る: $note",
+                    path         => '/v7/sites/:site_id/themeExportSettings',
+                    method       => 'PUT',
+                    site         => $blog,
+                    is_superuser => 1,
+                    params       => { settings => $settings },
+                    code         => 400,
+                    error        => $error,
+                    complete     => sub {
+                        my $saved = MT->model('blog')->load( $blog->id )->theme_export_settings;
+                        is_deeply( $saved->{template_set}{template_set_export_ids}, [ 1, 2 ], '保存された値は変わらない' );
+                    },
+                };
+            } (
+                [ '値がハッシュ（SQL の差し込み）', '{"template_set":{"template_set_export_ids":{"op":"= 1 OR 1=1 --","value":"x"}}}', qr/must be a string or an array of strings/ ],
+                [ '配列の中のハッシュ', '{"template_set":{"template_set_export_ids":[{"op":"=","value":"1"}]}}', qr/must be a string or an array of strings/ ],
+                [ '入れ子の配列', '{"template_set":{"template_set_export_ids":[["1"]]}}', qr/must be a string or an array of strings/ ],
+                [ 'null', '{"template_set":{"template_set_export_ids":[null]}}', qr/must be a string or an array of strings/ ],
+                [ '数字でない ID', '{"template_set":{"template_set_export_ids":["1 OR 1=1"]}}', qr/must be numeric IDs/ ],
+                [ '知らないパラメータ', '{"template_set":{"template_set_export_ids":["1"],"evil":"x"}}', qr/Unknown parameter for template_set: evil/ ],
+                [ 'core の知らないパラメータ', '{"core":{"evil":"x"}}', qr/Unknown parameter for core: evil/ ],
+                [ '1つでも断れば、ほかの正しいものも入れない', '{"template_set":{"template_set_export_ids":["3"]},"core":{"evil":"x"}}', qr/Unknown parameter/ ],
+            )
+        ),
         {   note         => '書き出し設定: 権限が無い',
             path         => '/v7/sites/:site_id/themeExportSettings',
             method       => 'GET',

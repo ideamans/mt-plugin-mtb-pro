@@ -98,6 +98,13 @@ sub _settings_resource {
     };
 }
 
+# テーマ自身の情報（core）のパラメータ。本体の書き出し（MT::CMS::Theme::do_export）が保存するものと同じ
+our @CORE_PARAMS = qw(
+    theme_name theme_id theme_author_name theme_author_link
+    theme_version theme_class description include
+    output include_all
+);
+
 sub _exporters {
     my $hdlrs = MT->registry('theme_element_handlers') || {};
     my @out;
@@ -137,16 +144,36 @@ sub update_export_settings {
         my $given = eval { $app->current_format->{unserialize}->($raw) };
         return $app->error( 'A parameter "settings" is invalid.', 400 ) unless ref $given eq 'HASH';
         my %known = map { $_->{id} => $_ } @{ _exporters() };
-        for my $id ( keys %$given ) {
-            return $app->error( "Unknown exporter: $id", 400 ) unless $known{$id} || $id eq 'core';
+        # 値は検査してから入れる。ここで入れた値は、テーマの書き出しで本体が
+        # load({ id => $setting->{template_set_export_ids} }) のようにそのまま条件に使う。
+        # Data::ObjectDriver は条件のハッシュ（{ op => ..., value => ... }）の op を SQL に連結するので、
+        # 値にハッシュが混ざると SQL を差し込める。値は文字列か文字列の配列だけ、パラメータ名は
+        # エクスポーターが持つものだけ、*_ids は数字だけにする（管理画面の書き出し画面が送るものと同じ形）
+        my %params_of = map { $_->{id} => { map { $_ => 1 } @{ $_->{params} } } } values %known;
+        $params_of{core} = { map { $_ => 1 } @CORE_PARAMS };
+        my %new;
+        for my $id ( sort keys %$given ) {
+            return $app->error( "Unknown exporter: $id", 400 ) unless $params_of{$id};
             return $app->error( "Settings for $id must be an object.", 400 ) unless ref $given->{$id} eq 'HASH';
             my %one;
-            for my $param ( keys %{ $given->{$id} } ) {
-                my $v = $given->{$id}{$param};
-                $one{$param} = ref $v eq 'ARRAY' ? $v : [$v];
+            for my $param ( sort keys %{ $given->{$id} } ) {
+                return $app->error(
+                    "Unknown parameter for $id: $param (known: " . join( ', ', sort keys %{ $params_of{$id} } ) . ')', 400 )
+                    unless $params_of{$id}{$param};
+                my $v      = $given->{$id}{$param};
+                my @values = ref $v eq 'ARRAY' ? @$v : ($v);
+                for my $one (@values) {
+                    return $app->error( "Settings for $id.$param must be a string or an array of strings.", 400 )
+                        if !defined $one || ref $one;
+                    return $app->error( "Settings for $id.$param must be numeric IDs: $one", 400 )
+                        if $param =~ /_ids\z/ && $one !~ /\A\d+\z/;
+                }
+                $one{$param} = \@values;
             }
-            $settings->{$id} = \%one;
+            $new{$id} = \%one;
         }
+        # 全部を検査してから入れる（途中で断ったときに半端に変えない）
+        $settings->{$_} = $new{$_} for keys %new;
     }
 
     my @dirs = $app->multi_param('staticDirectories');

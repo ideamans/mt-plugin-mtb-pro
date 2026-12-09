@@ -11,7 +11,7 @@ CLI からは mtb（OSS）の拡張 [`mtb-plugin-pro`](https://github.com/ideama
 | テーマにファイルを置く | `POST /themes/:theme_id/files/upload` | システム管理者＋ファイルの書き込みのスイッチ |
 | テーマ書き出しの設定 | `GET` / `PUT /sites/:site_id/themeExportSettings` | テーマの書き出し |
 | カスタムブロック | `GET` / `POST /sites/:site_id/blockEditor/blocks`、`GET` / `PUT` / `DELETE …/blocks/:block_id` | edit_be_blocks（テンプレートの編集） |
-| Webサービスパスワードの発行 | `POST /users/:user_id/apiPassword/issue` | 本人（`me`）か edit_other_profile |
+| Webサービスパスワードの発行（**既定で無効**。環境変数 `MTBPRO_ENABLE_API_PASSWORD_ISSUE=1` のときだけ） | `POST /users/:user_id/apiPassword/issue` | 本人（`me`）か edit_other_profile（システム管理者・無効のユーザーの分はシステム管理者だけ） |
 | サイトの Data API の許可 | `GET` / `PUT /sites/:site_id/dataApi` | システム管理者 |
 | アセットの差し替え | `POST /sites/:site_id/assets/:asset_id/replace` | edit_assets |
 | サイトにファイルを置く・消す | `POST /sites/:site_id/files/upload`、`DELETE /sites/:site_id/files?path=` | システム管理者＋ファイルの書き込みのスイッチ |
@@ -156,7 +156,14 @@ MtbPro には危険な操作が含まれるので、**入れただけでは何�
   **テーマを適用すると MT がこの設定を消す**ので、書き出す前に入れる
 - **カスタムブロック**: 本文は MTBlockEditor 自身のブロック書き出しと同じ形（`block=` に JSON）。
   サイト 0 は全体共通。`update` は書いた項目だけを変え、知らない項目名は 400
-- **Webサービスパスワード**: 発行した値は応答で1度だけ返る。前の値は使えなくなる
+- **Webサービスパスワード**: **既定で無効**。MT のプロセスに環境変数 `MTBPRO_ENABLE_API_PASSWORD_ISSUE=1` を
+  渡したときだけ動く（管理画面の設定・mt-config.cgi・`MtbProAllowAll` では開かない。無効なら 403）。
+  開けたときも、システム管理者でない人はシステム管理者と無効のユーザーの分を発行できない（ユーザーの管理の権限で
+  システム管理者のパスワードを発行し、なりすますのを防ぐ）。発行した値は応答で1度だけ返る。前の値は使えなくなる
+- **テーマ書き出しの `settings`**: パラメータ名はエクスポーターが持つものだけ、値は文字列か文字列の配列だけ、
+  `*_ids` は数字だけ（違えば 400）。本体の書き出しが値を `load()` の条件にそのまま使うため
+- **移行の入力**: `id`・`categories[].id`・`assets[].id` は正の整数、`values` の値と `tags` は文字列（か null）だけ。
+  オブジェクトや配列が混ざった件は `error`
 - **Data API の許可**: サイト設定 → Webサービスと同じ保存処理。`DataAPIDisableSite` が
   mt-config.cgi で固定されていれば 409
 - **アセットの差し替え**: ID・URL・ファイル名を保ったまま中身を入れ替える。拡張子が変わるものは 400。
@@ -196,7 +203,7 @@ Docker が要ります（Apple Silicon ではエミュレーションで動く�
 | `10_author.t` | 作成者の変更（名前・ID、権限の両側、無効なユーザー、ページ） |
 | `20_theme.t` | テーマのファイル（有効化・権限・上書き・`..`・実行形式）と書き出し設定 |
 | `30_block_editor.t` | カスタムブロックの作成・部分更新・綴り違い・identifier とラベルの検証・重複・削除 |
-| `40_access.t` | Webサービスパスワードの発行（本人・他人・再発行）とサイトの Data API の許可 |
+| `40_access.t` | Webサービスパスワードの発行（既定で無効・環境変数で開ける・本人・他人・再発行・システム管理者と無効のユーザーの分は断る）とサイトの Data API の許可 |
 | `50_file.t` | アセットの差し替え（ID・寸法・拡張子）とサイトのファイル（許可リスト・削除・アセットのファイルとディレクトリを断る） |
 | `90_object_sync.t` | 移行の書き込み（有効化・権限・下見・ID と日時を保った作成・同じなら書かない・違う列だけ・本番の変更と ID 衝突を守る・force・無い参照・ファイルを置く） |
 | `60_audit.t` | 監査ログ（記録・伏せ字・切り詰め・ファイル・作業の説明・UTC・日付の解釈・読む口・保持期間） |
