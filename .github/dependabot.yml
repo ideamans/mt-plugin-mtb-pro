@@ -1,0 +1,7 @@
+# アクションはコミットの SHA に固定している（タグは付け替えられるため）。更新は Dependabot の PR で受ける
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

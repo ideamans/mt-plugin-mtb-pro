@@ -2,11 +2,13 @@ name: test
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # MT 本体のテスト基盤（MT::Test::Env / MT::Test::DataAPI）で、本体の CI と同じ
       # テスト用イメージの中で prove を流す。MT 本体と MTBlockEditor は公開リポジトリから
       # 動作確認した版を取ってくる（Makefile の MT_REF / BE_REF）。
