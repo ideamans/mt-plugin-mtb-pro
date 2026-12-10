@@ -23,11 +23,17 @@ our @EXPORT_OK = qw(
 
 # 実行されうる拡張子。サイトの公開ディレクトリやテーマに置くと、
 # サーバの設定次第でコードとして動く。許可リストに書かれても通さない。
+# **最後の拡張子だけでなく、名前の2つ目以降のどの区切りにあっても断る。** Apache の AddHandler は
+# x.php.txt の php にも効く（2026-12 のレビューの L1）。
 my %EXECUTABLE = map { $_ => 1 } qw(
-    cgi fcgi pl pm plx php php3 php4 php5 php7 php8 phtml pht phar phps
+    cgi fcgi pl pm plx php php2 php3 php4 php5 php6 php7 php8 phtml phtm pht phar phps inc
     py pyc rb sh bash zsh ksh csh exe com bat cmd so dll dylib jsp jspx
     asp aspx cer shtml shtm stm htaccess htpasswd
 );
+
+# サーバの設定として読まれる拡張子。最後の拡張子のときだけ断る（web.config・php.ini・.user.ini）。
+# 途中にあっても読まれないので、vite.config.js のような普通の名前は通す。
+my %CONFIG_EXT = map { $_ => 1 } qw(ini config);
 
 sub require_superuser {
     my ($app) = @_;
@@ -123,12 +129,29 @@ sub _ext {
     lc $1;
 }
 
-sub is_executable { $EXECUTABLE{ _ext( $_[0] ) } ? 1 : 0 }
+# 名前（パスの最後の部分）が、実行・設定として読まれうるか。
+#   - . で始まる名前（.htaccess・.user.ini など。サーバの設定になる）
+#   - 2つ目以降の区切りのどれかが %EXECUTABLE（x.php.txt・x.php.）
+#   - 最後の区切りが %CONFIG_EXT（web.config・user.ini）
+sub is_executable {
+    my ($name) = @_;
+    $name = defined $name ? "$name" : '';
+    $name =~ s{.*[/\\]}{};
+    return 1 if $name =~ /\A\./;
+    my @parts = map { s/\s+\z//r } split /\./, lc $name, -1;
+    shift @parts;    # 先頭は名前そのもの
+    return 0 unless @parts;
+    return 1 if grep { $EXECUTABLE{$_} } @parts;
+    # Windows は末尾の . と空白を無視する（x.config. は x.config）
+    ( my $last = lc $name ) =~ s/[.\s]+\z//;
+    return 1 if $CONFIG_EXT{ _ext($last) };
+    0;
+}
 
 sub deny_executable {
     my ( $app, $name ) = @_;
     return $app->error( "This type of file is not allowed: $name", 400 )
-        if $EXECUTABLE{ _ext($name) };
+        if is_executable($name);
     1;
 }
 

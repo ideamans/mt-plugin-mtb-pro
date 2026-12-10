@@ -515,6 +515,14 @@ my $cgi_path = MT::Test::Permission->make_asset(
     class => 'image', blog_id => $blog->id, url => '%r/p.jpg', file_path => "$site/img/p.cgi",
     file_name => 'p.jpg', file_ext => 'jpg', mime_type => 'image/jpeg',
 );
+my $dot_path = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/q.jpg', file_path => "$site/img/.htaccess",
+    file_name => 'q.jpg', file_ext => 'jpg', mime_type => 'image/jpeg',
+);
+my $double_ext = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/r.jpg', file_path => "$site/img/r.php.jpg",
+    file_name => 'r.jpg', file_ext => 'jpg', mime_type => 'image/jpeg',
+);
 test_data_api(
     [   {   note         => 'restoreFile: サイトの外を指すアセットには置かない',
             path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
@@ -539,6 +547,30 @@ test_data_api(
             code         => 400,
             error        => qr/not allowed: p\.cgi/,
             complete     => sub { ok( !-e "$site/img/p.cgi", '書いていない' ) },
+        },
+        {   note         => 'restoreFile: 実際のパスが . で始まる名前（.htaccess）なら置かない',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $dot_path,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/not allowed: \.htaccess/,
+            complete     => sub { ok( !-e "$site/img/.htaccess", '書いていない' ) },
+        },
+        {   note         => 'restoreFile: 実際のパスの途中の拡張子が実行できる種類（r.php.jpg）なら置かない',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $double_ext,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/not allowed: r\.php\.jpg/,
+            complete     => sub { ok( !-e "$site/img/r.php.jpg", '書いていない' ) },
         },
     ]
 );

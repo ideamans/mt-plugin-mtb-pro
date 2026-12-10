@@ -19,6 +19,7 @@ use strict;
 use warnings;
 
 use Digest::SHA ();
+use Encode ();
 use MT::Log;
 use MT::Util ();
 use MT::Util::Encode ();
@@ -33,14 +34,17 @@ my $SECRET = qr/pass(?:word|wd)?|secret|token|session|credential|api_?key|author
 # 監査ログに入れても意味のない、Data API の制御用パラメータ。
 my %NOISE = map { $_ => 1 } qw(__method suppressResponseCodes);
 
+# 読み取りでも必ず残すもの。監査ログの閲覧そのもの（だれが跡を見たか）と、利用者の全員を書き出す・
+# 利用者の管理の設定を読む口（読み取りだが中身が機微。MtbProAuditReads が 0 でも残す。2026-12 のレビューの L3）
+my %ALWAYS_AUDIT = map { $_ => 1 } qw(list_audit_logs get_audit_log export_users_bulk get_directory);
+
 sub _enabled_for {
     my ( $app, $endpoint ) = @_;
     my $cfg = MT->config;
     return 0 unless $cfg->MtbProAuditLog;
     my $method = uc( $endpoint->{verb} || $app->request_method || 'GET' );
     return 1 if $WRITE{$method};
-    # 監査ログの閲覧そのものは、読み取りを記録しない設定でも残す。
-    return 1 if ( $endpoint->{id} || '' ) =~ /\A(?:list_audit_logs|get_audit_log)\z/;
+    return 1 if $ALWAYS_AUDIT{ $endpoint->{id} || '' };
     $cfg->MtbProAuditReads ? 1 : 0;
 }
 
@@ -48,39 +52,113 @@ sub pre_run {
     my ( $cb, $app, $endpoint ) = @_;
     return 1 unless _enabled_for( $app, $endpoint );
 
-    my $log = eval {
-        my $user  = $app->user;
-        my $model = MT->model('mtbpro_audit') or return;
-        my $obj   = $model->new;
-        $obj->blog_id( $app->blog ? $app->blog->id : undef );
-        if ( $user && !$user->is_anonymous ) {
-            $obj->author_id( $user->id );
-            $obj->author_name( $user->name );
+    # 書き込みは2回まで試す。1回目は全部の項目、だめなら最小限の項目（だれが・どれを・いつ）と失敗の理由だけ。
+    # 送り手が決められる値（User-Agent・X-MTB-Audit-Note・パラメータ）で INSERT を失敗させて、跡を残さずに
+    # 操作する（D-M2）ことを防ぐ。値は _clean で直してから入れるが、それでも落ちたときの備え。
+    # die は使わず、失敗は ( undef, 理由 ) で返す（本体やテストの $SIG{__DIE__} を鳴らさないため）。eval は思わぬ例外の備え
+    my $bmp = _bmp_only();
+    my ( $log, $first ) = eval { _save_full( $app, $endpoint, $bmp ) };
+    $first = $@ || $first unless $log;
+    if ( !$log ) {
+        my ( $min, $second ) = eval { _save_minimal( $app, $endpoint, $first ) };
+        $second = $@ || $second unless $min;
+        unless ($min) {
+            # 監査ログがまったく書けない。危ない段（files・access・migration）は関所（Policy::run）が
+            # MtbProAuditRequiredGroups に従って断る。ほかは止めない（止めると MT が使えなくなる）。
+            # どちらにしても黙らない。システムログに残す。
+            my $reason = _reason( $second || $first );
+            $app->request( 'mtbpro_audit_failed', $reason );
+            _warn( $app, "Could not write the Data API audit log: $reason" );
+            return 1;
         }
-        # created_on は自分で入れる。MT の audit に任せると、サイトに属する行は
-        # サイトの時差で、属さない行（サインインなど）はサーバの時刻で入り、
-        # 9時間ずれた行が混ざる（実際にそうなった）。監査ログは UTC に揃える。
-        $obj->created_on( utc_ts(time) );
-        $obj->endpoint_id( $endpoint->{id} );
-        $obj->method( uc( $endpoint->{verb} || $app->request_method || '' ) );
-        $obj->path( _path($app) );
-        my ( $params, $files ) = _params($app);
-        $obj->params( MT::Util::to_json($params) );
-        $obj->files( @$files ? MT::Util::to_json($files) : undef );
-        $obj->status(0);
-        $obj->ip( substr( $app->remote_ip || '', 0, 50 ) );
-        $obj->user_agent( substr( $app->get_header('User-Agent') || '', 0, 255 ) );
-        $obj->note( _note($app) );
-        $obj->save or die $obj->errstr;
-        $obj;
-    };
-    if ($@) {
-        # 監査ログが書けなくても操作は止めない（止めると MT が使えなくなる）。
-        # ただし黙らない。システムログに残す。
-        _warn( $app, "Could not write the Data API audit log: $@" );
-        return 1;
+        $log = $min;
+        _warn( $app, 'Could not write the full Data API audit log; wrote a minimal row instead: ' . _reason($first) );
     }
-    $app->request( 'mtbpro_audit', { log => $log, started => Time::HiRes::time() } ) if $log;
+    $app->request( 'mtbpro_audit', { log => $log, started => Time::HiRes::time(), bmp => $bmp } ) if $log;
+    1;
+}
+
+sub _base_row {
+    my ( $app, $endpoint, $bmp ) = @_;
+    my $user  = $app->user;
+    my $model = MT->model('mtbpro_audit') or return;
+    my $obj   = $model->new;
+    $obj->blog_id( $app->blog ? $app->blog->id : undef );
+    if ( $user && !$user->is_anonymous ) {
+        $obj->author_id( $user->id );
+        $obj->author_name( _clean( $user->name, 255, $bmp ) );
+    }
+    # created_on は自分で入れる。MT の audit に任せると、サイトに属する行は
+    # サイトの時差で、属さない行（サインインなど）はサーバの時刻で入り、
+    # 9時間ずれた行が混ざる（実際にそうなった）。監査ログは UTC に揃える。
+    $obj->created_on( utc_ts(time) );
+    $obj->endpoint_id( _clean( $endpoint->{id}, 100, 1 ) );
+    $obj->method( _clean( uc( $endpoint->{verb} || $app->request_method || '' ), 10, 1 ) );
+    $obj->status(0);
+    $obj;
+}
+
+sub _save_full {
+    my ( $app, $endpoint, $bmp ) = @_;
+    my $obj = _base_row( $app, $endpoint, $bmp ) or return ( undef, 'mtbpro_audit is not registered' );
+    $obj->path( _clean( _path($app), undef, $bmp ) );
+    my ( $params, $files ) = _params( $app, $bmp );
+    $obj->params( MT::Util::to_json($params) );
+    $obj->files( @$files ? MT::Util::to_json($files) : undef );
+    $obj->ip( _clean( $app->remote_ip, 50, 1 ) );
+    # ヘッダから来る値は、送り手が自由に決められる。不正な UTF-8 と4バイトの文字は U+FFFD にし、列の長さで切る
+    $obj->user_agent( _clean( scalar $app->get_header('User-Agent'), 255, 1 ) );
+    $obj->note( _note($app) );
+    $obj->save or return ( undef, $obj->errstr || 'save failed' );
+    $obj;
+}
+
+sub _save_minimal {
+    my ( $app, $endpoint, $reason ) = @_;
+    my $obj = _base_row( $app, $endpoint, 1 ) or return ( undef, 'mtbpro_audit is not registered' );
+    $obj->note( _clean( 'audit write failed: ' . _reason($reason), 255, 1 ) );
+    $obj->save or return ( undef, $obj->errstr || 'save failed' );
+    $obj;
+}
+
+sub _reason {
+    my ($e) = @_;
+    $e = defined $e ? "$e" : 'unknown error';
+    $e =~ s/\s+/ /g;
+    $e =~ s/\A\s+|\s+\z//g;
+    _clean( $e, 200, 1 );
+}
+
+# DB に入れられる文字だけにする。
+#   - 文字列になっていない（バイト列の）ものは UTF-8 として読み、不正な並びは U+FFFD にする
+#   - $bmp が真なら、4バイトの文字（U+10000 以上）とサロゲートを U+FFFD にする（MySQL の utf8mb3 は入らず、INSERT ごと落ちる）
+#   - NUL と制御文字（改行・タブを除く）は消す
+#   - $max があれば、その文字数で切る（列の大きさ）
+sub _clean {
+    my ( $v, $max, $bmp ) = @_;
+    return undef unless defined $v;
+    $v = "$v";
+    unless ( Encode::is_utf8($v) ) {
+        $v = Encode::decode( 'UTF-8', $v, Encode::FB_DEFAULT() );
+    }
+    $v =~ s/[\x{D800}-\x{DFFF}]/\x{FFFD}/g;
+    $v =~ s/[^\x{0000}-\x{FFFF}]/\x{FFFD}/g if $bmp;
+    $v =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+    $v = substr( $v, 0, $max ) if defined $max && length $v > $max;
+    $v;
+}
+
+# 4バイトの文字を落とすか。MySQL の接続が utf8mb4 だと分かるときだけ残す（それ以外は安全側で落とす）。
+# 表だけが utf8mb3 のまま、ということもありうるが、そのときは最小限の行に落ちる（pre_run）。
+sub _bmp_only {
+    my $set = eval {
+        my $driver = MT::Object->driver;
+        my $dbh    = $driver->rw_handle;
+        return 'not-mysql' unless ( $dbh->{Driver}{Name} || '' ) eq 'mysql';
+        $dbh->{private_set_names} || '';
+    };
+    return 1 unless defined $set;
+    return 0 if $set eq 'not-mysql' || $set eq 'utf8mb4';
     1;
 }
 
@@ -89,23 +167,40 @@ sub post_run {
     my $ctx = $app->request('mtbpro_audit') or return 1;
     my $log = $ctx->{log} or return 1;
     $app->request( 'mtbpro_audit', undef );
+    my $bmp = $ctx->{bmp};
 
+    my ( $status, $message, $result );
     eval {
         my $error = $app->request('data_api_error_detail');
         if ( defined $response && !$error ) {
-            $log->status(200);
-            $log->result_ref( _result($response) );
+            $status = 200;
+            $result = _result($response);
         }
         else {
-            my $code = $error && $error->{code} ? $error->{code} : 500;
-            $log->status($code);
-            my $message = $error && $error->{message} ? $error->{message} : ( $app->errstr || '' );
-            $log->error_message( substr( $message, 0, 2000 ) );
+            $status = $error && $error->{code} ? $error->{code} : 500;
+            $message = $error && $error->{message} ? $error->{message} : ( $app->errstr || '' );
         }
-        $log->duration_ms( int( ( Time::HiRes::time() - $ctx->{started} ) * 1000 ) );
-        $log->save or die $log->errstr;
     };
-    _warn( $app, "Could not update the Data API audit log: $@" ) if $@;
+    $status ||= 500;
+    my $duration = int( ( Time::HiRes::time() - $ctx->{started} ) * 1000 );
+
+    my $ok = eval {
+        $log->status($status);
+        $log->result_ref( _clean( $result, 255, $bmp ) ) if defined $result;
+        $log->error_message( _clean( $message, 2000, $bmp ) ) if defined $message;
+        $log->duration_ms($duration);
+        $log->save;
+    };
+    unless ($ok) {
+        my $first = $@ || $log->errstr || 'save failed';
+        # 結果の文で落ちたなら、文を外してステータスと時間だけでも書く（status 0 のまま残さない）
+        my $retry = eval {
+            $log->result_ref(undef);
+            $log->error_message( _clean( 'audit update failed: ' . _reason($first), 2000, 1 ) );
+            $log->save;
+        };
+        _warn( $app, 'Could not update the Data API audit log: ' . _reason( $retry ? $first : ( $@ || $log->errstr || $first ) ) );
+    }
     1;
 }
 
@@ -125,7 +220,7 @@ sub _path {
 # パラメータを記録できる形にする。ルートのパラメータ（site_id など）も
 # 含めて全部を名前順に並べる。秘密は伏せ、ファイルは中身を残さない。
 sub _params {
-    my ($app) = @_;
+    my ( $app, $bmp ) = @_;
     my $limit = MT->config->MtbProAuditValueLimit || 2000;
     my ( %params, @files );
     my %seen;
@@ -143,9 +238,9 @@ sub _params {
                 push @out, '[redacted]';
                 next;
             }
-            push @out, _truncate( _redact_json( defined $v ? "$v" : '' ), $limit );
+            push @out, _truncate( _clean( _redact_json( defined $v ? "$v" : '' ), undef, $bmp ), $limit );
         }
-        $params{$name} = @out == 1 ? $out[0] : \@out;
+        $params{ _clean( $name, 255, $bmp ) } = @out == 1 ? $out[0] : \@out;
     }
     ( \%params, \@files );
 }
@@ -217,9 +312,11 @@ sub _note {
     my ($app) = @_;
     my $raw = $app->get_header('X-MTB-Audit-Note');
     return undef unless defined $raw && length $raw;
+    $raw = "$raw";
+    $raw =~ s/[^\x00-\xff]//g;    # 文字列として来たときも、パーセントエンコードを戻す前はバイトだけ
     ( my $note = $raw ) =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-    $note = MT::Util::Encode::decode_utf8($note);
-    substr( $note, 0, 255 );
+    # 不正な UTF-8 と4バイトの文字は U+FFFD にし、列（varchar 255）の長さで切る
+    _clean( Encode::decode( 'UTF-8', $note, Encode::FB_DEFAULT() ), 255, 1 );
 }
 
 # 監査ログの時刻（created_on）は UTC の YYYYMMDDhhmmss。

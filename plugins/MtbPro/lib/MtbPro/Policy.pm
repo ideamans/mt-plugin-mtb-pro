@@ -142,6 +142,16 @@ my %GROUP_OF = map {
 
 sub group_of { $GROUP_OF{ $_[0] } }
 
+# 監査ログが書けないときに断る段か（mt-config.cgi の MtbProAuditRequiredGroups。カンマか空白区切り。none で無し）
+sub audit_required {
+    my ($group) = @_;
+    return 0 unless $group;
+    my $v = MT->config->MtbProAuditRequiredGroups;
+    $v = '' unless defined $v;
+    my %g = map { lc($_) => 1 } grep {length} split /[\s,]+/, $v;
+    $g{ lc $group } ? 1 : 0;
+}
+
 sub recommended_endpoints {
     my %rec = map { $_ => 1 } @RECOMMENDED;
     map { @{ $_->{endpoints} } } grep { $rec{ $_->{id} } } @GROUPS;
@@ -228,6 +238,19 @@ sub run {
             "MtbPro is limited to the users listed in the MtbPro plugin settings, and '$name' is not one of them. A system administrator can change the list in the admin screen (System > Plugins > MtbPro > Settings); it cannot be changed through the Data API.",
             403
         );
+    }
+    # 監査ログが書けなかったとき（Audit::pre_run が最小限の行も書けなかった）、危ない段は断る（D-M2）。
+    # 跡を残さずにファイルを書く・利用者を変える・移行の書き込みをする、をさせないため。
+    # 段は MtbProAuditRequiredGroups（既定 files,access,migration）。監査ログそのものを切っている（MtbProAuditLog 0）
+    # ときは「書けなかった」ではないので断らない
+    if ( defined( my $reason = $app->request('mtbpro_audit_failed') ) ) {
+        my $group = group_of($id) || '';
+        if ( audit_required($group) ) {
+            return $app->error(
+                "The audit log could not be written, so this endpoint ($id, group '$group') is refused. Ask the server administrator to check the database and the system log ($reason).",
+                500
+            );
+        }
     }
     my $code = $endpoint->{_mtbpro_handler_ref} ||= $app->handler_to_coderef( $endpoint->{mtbpro_handler} );
     return $app->error( "No handler for $id.", 500 ) unless $code;

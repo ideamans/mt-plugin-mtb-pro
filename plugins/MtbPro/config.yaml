@@ -1,7 +1,7 @@
 id: MtbPro
 name: MtbPro
 key: MtbPro
-version: 0.8.0
+version: 0.8.1
 description: '<__trans phrase="Adds the Data API endpoints for what only the admin screen can do: authors of entries, theme files and export settings, custom blocks, Web Services Passwords, the Data API setting of a site, asset replacement and site files. On Movable Type Advanced, also bulk user import/export and LDAP synchronization that report what changed.">'
 author_name: ideaman's Inc.
 author_link: https://www.ideamans.com/
@@ -80,6 +80,10 @@ config_settings:
   # 保持する日数（0 なら消さない）。消すのは定期タスク。
   MtbProAuditRetentionDays:
     default: 365
+  # 監査ログが書けなかったとき（最小限の行も書けなかったとき）に、操作を 500 で断る段（カンマ区切り）。
+  # 既定はサーバのファイル・アクセス権と利用者・移行の3つ。none にすると、どれも断らない（記録できなくても動かす）
+  MtbProAuditRequiredGroups:
+    default: files,access,migration
   # ファイルを書く口・移行の口のスイッチ。書けばインフラの強制（管理画面より優先・管理画面では変えられない）。
   # 書かなければプラグインの設定画面で決める（既定 OFF）。既定値を置かないこと（置くと「書いた」と区別できない）
   MtbProAllowFileUpload:
@@ -126,6 +130,12 @@ callbacks:
   save_config_filter.MtbPro: $MtbPro::MtbPro::Policy::save_config_filter
   pre_run_data_api: $MtbPro::MtbPro::Audit::pre_run
   post_run_data_api: $MtbPro::MtbPro::Audit::post_run
+
+# MT のバックアップ（ツール > バックアップ）に監査ログを入れない。中身は Data API の操作の記録で、サイトの復元には要らず、
+# バックアップを読める人に送った値（伏せた残り）や IP を渡すことになる（2026-12 のレビューの L8）
+backup_instructions:
+  mtbpro_audit:
+    skip: 1
 
 tasks:
   MtbProAuditPurge:

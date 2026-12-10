@@ -73,6 +73,7 @@ my $as_jpg  = $test_env->save_file( 'upload/logo.jpg', png( 4, 3 ) );
 my $js      = $test_env->save_file( 'upload/app.js',   "console.log('mtbpro');\n" );
 my $php     = $test_env->save_file( 'upload/x.php',    "<?php echo 1;" );
 my $zip     = $test_env->save_file( 'upload/a.zip',    "PK" );
+my $php_txt = $test_env->save_file( 'upload/x.php.txt', "<?php echo 1;" );
 
 my $assets_editor = user_with( 'mtbpro_assets', $blog->id, qw(edit_assets) );
 my $writer        = user_with( 'mtbpro_writer', $blog->id, qw(create_post) );
@@ -171,6 +172,17 @@ test_data_api(
             config       => \%on,
             code         => 400,
         },
+        {   note         => 'サイトのファイル: 途中の拡張子が実行できる種類なら断る（x.php.txt。txt は許可リストにある）',
+            path         => '/v7/sites/:site_id/files/upload',
+            method       => 'POST',
+            site         => $blog,
+            is_superuser => 1,
+            upload       => [ file => $php_txt ],
+            config       => \%on,
+            code         => 400,
+            error        => qr/not allowed: x\.php\.txt/,
+            complete     => sub { ok( !-e "$site/x.php.txt", '書いていない' ) },
+        },
         {   note         => 'サイトのファイル: 許可リストに無い拡張子は断る',
             path         => '/v7/sites/:site_id/files/upload',
             method       => 'POST',
@@ -262,5 +274,17 @@ test_data_api(
         },
     ]
 );
+
+subtest '実行・設定として読まれうる名前（is_executable）' => sub {
+    require MtbPro::Util;
+    my $x = \&MtbPro::Util::is_executable;
+    ok( $x->($_), "断る: $_" ) for qw(
+        x.php x.PHP x.php.txt x.php.jpg x.cgi.css x.phtml x.phtm x.php6 x.inc x.inc.txt x.php.
+        .htaccess .user.ini .env x.htaccess web.config WEB.CONFIG php.ini user.ini dir/x.php.txt
+    );
+    ok( !$x->($_), "通す: $_" ) for qw(
+        app.js app.min.js vite.config.js tailwind.config.mjs config.json ini.css x.txt logo.png php phpinfo.html
+    );
+};
 
 done_testing;
