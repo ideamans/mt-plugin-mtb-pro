@@ -417,20 +417,29 @@ sub _file_state {
 # $path が $root の下にあるか（.. を含むもの・root の外を指すシンボリックリンクの下は外とみなす）
 sub _inside {
     my ( $path, $root ) = @_;
-    return 0 if $path =~ m{(?:\A|/)\.\.(?:/|\z)};
+    return 0 if grep { m{(?:\A|/)\.\.(?:/|\z)} } $path, $root;
+    my $r = _resolve($root) // return 0;
+    my $d = _resolve( File::Basename::dirname($path) ) // return 0;
+    $d eq $r || index( $d, "$r/" ) == 0;
+}
+
+# ディレクトリの実体のパス。まだ無いところは在る所までさかのぼって実体を見て、無い部分をつなげ直す
+# （サイトのディレクトリがまだ無いとき、さかのぼった親だけを比べるとサイトの外と判定していた。0.6.0〜0.8.1）。
+# 無い部分にシンボリックリンクは無く、.. は _inside が先に断っている
+sub _resolve {
+    my ($dir) = @_;
     require Cwd;
-    my $r = Cwd::realpath($root) // return 0;
-    # まだ無いディレクトリは、在る所までさかのぼって実体を見る
-    my $dir = File::Basename::dirname($path);
+    $dir =~ s{/+\z}{} if length $dir > 1;
     my @rest;
     while ( !-d $dir ) {
         my $parent = File::Basename::dirname($dir);
-        return 0 if $parent eq $dir;
+        return undef if $parent eq $dir;
         unshift @rest, File::Basename::basename($dir);
         $dir = $parent;
     }
-    my $d = Cwd::realpath($dir) // return 0;
-    $d eq $r || index( $d, "$r/" ) == 0;
+    my $real = Cwd::realpath($dir) // return undef;
+    $real =~ s{/\z}{};
+    join '/', $real, @rest;
 }
 
 sub _sha256 {
