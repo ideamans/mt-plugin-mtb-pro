@@ -15,6 +15,7 @@ BEGIN {
 }
 
 use Digest::SHA ();
+use File::Path ();
 use MT::Util ();
 use MT::Test::DataAPI;
 use MT::Test::Permission;
@@ -571,6 +572,71 @@ test_data_api(
             code         => 400,
             error        => qr/not allowed: r\.php\.jpg/,
             complete     => sub { ok( !-e "$site/img/r.php.jpg", '書いていない' ) },
+        },
+    ]
+);
+
+# サイトのディレクトリがまだ無いときも、サイトの中なら置く（0.6.0〜0.8.1 はさかのぼった親だけを比べてサイトの外と断っていた）。
+# サイトの外は、サイトのディレクトリが無くても断る
+my $fresh_root = $test_env->path('fresh') . '/site';
+my $fresh_in = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/f.png', file_path => "$fresh_root/img/f.png",
+    file_name => 'f.png', file_ext => 'png', mime_type => 'image/png',
+);
+my $fresh_out = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/g.png', file_path => $test_env->path('fresh') . '/g.png',
+    file_name => 'g.png', file_ext => 'png', mime_type => 'image/png',
+);
+my $fresh_sibling = MT::Test::Permission->make_asset(
+    class => 'image', blog_id => $blog->id, url => '%r/h.png', file_path => "${fresh_root}2/h.png",
+    file_name => 'h.png', file_ext => 'png', mime_type => 'image/png',
+);
+my $use_fresh = sub {
+    my $b = MT->model('blog')->load( $blog->id );
+    $b->site_path($fresh_root);
+    $b->save or die $b->errstr;
+};
+test_data_api(
+    [   {   note         => 'restoreFile: サイトのディレクトリがまだ無くても、サイトの中なら置く',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $fresh_in,
+            setup        => $use_fresh,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            params       => { sha256 => $sum },
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            complete     => sub {
+                ok( body_of( $_[1] )->{written}, '書いた' );
+                ok( -f "$fresh_root/img/f.png", 'ファイルがある' );
+            },
+        },
+        {   note         => 'restoreFile: サイトのディレクトリが無いとき、その親に置くアセットは断る',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $fresh_out,
+            setup        => sub { $use_fresh->(); File::Path::rmtree($fresh_root) },
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/outside the site/,
+            complete     => sub { ok( !-e $test_env->path('fresh') . '/g.png', '書いていない' ) },
+        },
+        {   note         => 'restoreFile: サイトのディレクトリが無いとき、名前が前方一致するだけの隣（site2）は断る',
+            path         => '/v7/sites/:site_id/assets/:asset_id/restoreFile',
+            method       => 'POST',
+            site         => $blog,
+            asset        => $fresh_sibling,
+            setup        => $use_fresh,
+            is_superuser => 1,
+            upload       => [ file => $file ],
+            config       => { %on, MtbProAllowFileUpload => 1 },
+            code         => 400,
+            error        => qr/outside the site/,
+            complete     => sub { ok( !-e "${fresh_root}2/h.png", '書いていない' ) },
         },
     ]
 );
